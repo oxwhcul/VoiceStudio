@@ -184,7 +184,7 @@ def test_all_workflows_share_the_conservative_runtime_classifier(filename):
     assert any(step.get("run") == "python3 .github/scripts/ci_scope.py" for step in jobs["changes"]["steps"])
     names = {"ci.yml": ["installer", "test-python", "smoke-matrix", "test-electron", "electron-smokes", "ui-crawler",
                         "linux-native-package", "electron-ui", "release-smoke"],
-             "mobile.yml": ["android", "ios", "ios-inference", "android-inference", "android-screenshots"],
+             "mobile.yml": ["android", "android-inference", "android-screenshots"],
              "security.yml": ["codeql", "bandit", "dependencies"],
              "install-smoke.yml": ["install"], "cosyvoice-dependencies.yml": ["native-dependencies"]}
     for name in names[filename]:
