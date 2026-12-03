@@ -133,7 +133,7 @@ def test_generated_changelog_passes_the_release_notes_extraction(release, versio
     assert section and section[1].strip()
 
 
-def _drive(release, monkeypatch, answers, *, dry_run, secrets_missing=(), branch="main", fail_on=None, calls=None, guessed=False, clean=False, main_version="0.5.7", remote_branch="", open_pr=""):
+def _drive(release, monkeypatch, answers, *, dry_run, branch="main", fail_on=None, calls=None, clean=False, main_version="0.5.7", remote_branch="", open_pr=""):
     """Run release() with scripted prompts and every side effect recorded, not run."""
     import argparse
 
@@ -167,10 +167,9 @@ def _drive(release, monkeypatch, answers, *, dry_run, secrets_missing=(), branch
     monkeypatch.setattr("builtins.input", lambda prompt="": next(feed))
     monkeypatch.setattr(release, "check_ready", lambda tag=None: None)
     monkeypatch.setattr(release, "ensure_main", lambda: calls.append(("ensure_main",)))
-    monkeypatch.setattr(release, "unsigned_platforms", lambda: (list(secrets_missing), guessed))
     monkeypatch.setattr(release, "sh", fake_sh)
     monkeypatch.setattr(release, "bump_files", lambda *a: calls.append(("bump", *a[1:])))
-    monkeypatch.setattr(release, "dispatch_publish", lambda *a: calls.append(("dispatch", *a)))
+    monkeypatch.setattr(release, "dispatch_release", lambda: calls.append(("dispatch",)))
     monkeypatch.setattr(
         release.Path, "write_text", lambda self, *a, **k: calls.append(("write", self.name))
     )
@@ -183,7 +182,7 @@ def _drive(release, monkeypatch, answers, *, dry_run, secrets_missing=(), branch
 
 
 def test_dry_run_shows_the_plan_and_changes_nothing(release, monkeypatch, capsys):
-    calls = _drive(release, monkeypatch, ["beta", "", "draft"], dry_run=True, branch="feat/x")
+    calls = _drive(release, monkeypatch, ["beta", ""], dry_run=True, branch="feat/x")
     assert [c for c in calls if c[:2] != ("git", "fetch")] == []  # a fetch is read-only
     out = capsys.readouterr().out
     assert "Last release: v0.5.6    package.json on main: 0.5.7" in out
@@ -195,31 +194,12 @@ def test_dry_run_shows_the_plan_and_changes_nothing(release, monkeypatch, capsys
 
 def test_a_wrong_confirmation_cancels_before_any_change(release, monkeypatch):
     with pytest.raises(SystemExit, match="Cancelled"):
-        _drive(release, monkeypatch, ["stable", "", "draft", "yes"], dry_run=False)
+        _drive(release, monkeypatch, ["stable", "", "yes"], dry_run=False)
 
 
 def test_a_version_of_the_other_channel_is_refused(release, monkeypatch):
     with pytest.raises(SystemExit, match="not a beta version"):
         _drive(release, monkeypatch, ["beta", "9.9.9"], dry_run=True)
-
-
-def test_draft_pushes_the_tag_but_never_dispatches_a_publish(release, monkeypatch):
-    tag = "v0.5.7-beta.1"
-    calls = _drive(release, monkeypatch, ["beta", "", "draft", tag], dry_run=False,
-                   main_version="0.5.7-beta.1")
-    assert ("ensure_main",) in calls
-    assert ("git", "push", "origin", tag) in calls
-    assert not any(c[0] == "dispatch" for c in calls)
-
-
-def test_publish_without_signing_is_refused_unless_unsigned_is_accepted(release, monkeypatch):
-    tag = "v0.5.7"
-    with pytest.raises(SystemExit, match="configure signing"):
-        _drive(release, monkeypatch, ["stable", "", "publish", "no"], dry_run=False,
-               secrets_missing=["Windows"])
-    calls = _drive(release, monkeypatch, ["stable", "", "publish", "yes", tag], dry_run=False,
-                   secrets_missing=["Windows"])
-    assert ("dispatch", tag, ["Windows"]) in calls
 
 
 def _menu(release, monkeypatch, keys, default=0):
@@ -312,51 +292,32 @@ def test_menu_reads_real_arrow_key_bytes_from_a_terminal():
     assert re.findall(r"RESULT=(\w+)", text) == ["beta", "publish"], text
 
 
-def test_all_platforms_signed_asks_nothing_and_does_not_allow_unsigned(release, monkeypatch, capsys):
-    tag = "v0.5.7"
-    calls = _drive(release, monkeypatch, ["stable", "", "publish", tag], dry_run=False)
-    assert ("dispatch", tag, []) in calls
-    assert "macOS and Windows secrets are configured" in capsys.readouterr().out
-
-
-def test_missing_windows_signing_is_named_and_needs_an_explicit_yes(release, monkeypatch, capsys):
+def test_a_version_already_on_main_is_released_without_touching_main(release, monkeypatch, capsys):
+    """The second run, after the release PR merged: start the build, change nothing."""
     tag = "v0.5.7-beta.1"
-    calls = _drive(release, monkeypatch, ["beta", "", "publish", "yes", tag], dry_run=False,
-                   secrets_missing=["Windows"], main_version="0.5.7-beta.1")
-    out = capsys.readouterr().out
-    assert "macOS    signed" in out and "Windows  NO signing secrets" in out
-    assert "UNSIGNED: Windows" in out
-    assert ("dispatch", tag, ["Windows"]) in calls
-
-
-def test_unreadable_secrets_are_reported_as_unknown_not_as_signed(release, monkeypatch, capsys):
-    with pytest.raises(SystemExit, match="Cancelled"):
-        _drive(release, monkeypatch, ["stable", "", "publish", "no"], dry_run=False,
-               secrets_missing=["macOS", "Windows"], guessed=True)
-    assert "could not read repo secrets" in capsys.readouterr().out
-
-
-def test_draft_never_asks_about_signing(release, monkeypatch):
-    calls = _drive(release, monkeypatch, ["beta", "", "draft", "v0.5.7-beta.1"], dry_run=False,
-                   secrets_missing=["macOS", "Windows"])
-    assert not any(c[0] == "dispatch" for c in calls)
-
-
-def test_a_version_already_on_main_is_tagged_without_touching_main(release, monkeypatch, capsys):
-    """The second run, after the release PR merged: tag main, change nothing."""
-    tag = "v0.5.7-beta.1"
-    calls = _drive(release, monkeypatch, ["beta", "", "draft", tag], dry_run=False,
+    calls = _drive(release, monkeypatch, ["beta", "", tag], dry_run=False,
                    main_version="0.5.7-beta.1")
+    assert ("ensure_main",) in calls and ("dispatch",) in calls
     assert not any(c[:2] in {("git", "commit"), ("git", "switch")} for c in calls)
     assert not any(c[0] in {"bump", "write"} for c in calls)
-    assert ("git", "tag", tag) in calls and ("git", "push", "origin", tag) in calls
+    # release.yml creates the tag and refuses one that exists: never push it first.
+    assert not any(c[:2] in {("git", "tag"), ("git", "push")} for c in calls)
     assert "main already has 0.5.7-beta.1" in capsys.readouterr().out
+
+
+def test_the_dispatched_workflow_exists_and_accepts_a_manual_run(release, monkeypatch):
+    calls = []
+    monkeypatch.setattr(release, "sh", lambda *cmd, **kw: calls.append(cmd))
+    release.dispatch_release()
+    assert calls == [("gh", "workflow", "run", "release.yml", "--ref", "main")]
+    text = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+    assert "workflow_dispatch:" in text
 
 
 def test_a_new_version_opens_a_release_pull_request_and_never_pushes_main(release, monkeypatch, capsys):
     """main only changes through pull requests: the bump goes to release/<tag>."""
     tag = "v0.5.7-beta.1"
-    calls = _drive(release, monkeypatch, ["beta", "", "publish", tag], dry_run=False)
+    calls = _drive(release, monkeypatch, ["beta", "", tag], dry_run=False)
     branch = f"release/{tag}"
     assert ("git", "switch", "-c", branch) in calls
     assert ("git", "commit", "-m", f"chore(release): {tag}") in calls
@@ -372,7 +333,7 @@ def test_a_rerun_after_a_failed_pull_request_step_finishes_it_without_bumping_ag
     """The push landed but `gh pr create` failed: the rerun reuses the branch."""
     tag = "v0.5.7-beta.1"
     branch = f"release/{tag}"
-    calls = _drive(release, monkeypatch, ["beta", "", "draft", tag], dry_run=False,
+    calls = _drive(release, monkeypatch, ["beta", "", tag], dry_run=False,
                    remote_branch=f"abc123\trefs/heads/{branch}")
     assert ("git", "switch", "-c", branch, "--track", f"origin/{branch}") in calls
     assert not any(c[0] in {"bump", "write"} or c[:2] == ("git", "commit") for c in calls)
@@ -382,7 +343,7 @@ def test_a_rerun_after_a_failed_pull_request_step_finishes_it_without_bumping_ag
 
 def test_an_open_release_pull_request_is_not_opened_twice(release, monkeypatch):
     tag = "v0.5.7-beta.1"
-    calls = _drive(release, monkeypatch, ["beta", "", "draft", tag], dry_run=False,
+    calls = _drive(release, monkeypatch, ["beta", "", tag], dry_run=False,
                    remote_branch=f"abc123\trefs/heads/release/{tag}", open_pr="3500")
     assert not any(c[:3] == ("gh", "pr", "create") for c in calls)
 

@@ -1,17 +1,16 @@
 #!/usr/bin/env python3
-"""Interactive release helper: Stable or Beta, draft or publish, then confirm.
+"""Interactive release helper: Stable or Beta, then confirm.
 
-    uv run python scripts/release.py                 # ask everything
-    uv run python scripts/release.py --dry-run       # show the plan, change nothing
-    uv run python scripts/release.py --publish TAG   # publish an existing draft
+    uv run python scripts/release.py              # ask everything
+    uv run python scripts/release.py --dry-run    # show the plan, change nothing
 
-Asks first (channel, version, draft/publish), shows the new tag next to the last
-release, and only then switches to an up-to-date `main` if needed. Bumps the three version files in lockstep,
-refreshes uv.lock, writes the CHANGELOG section, runs the version guards and
-opens the release pull request. Run it again once that merges: main then has
-the version, so it only tags and either leaves the build as a draft (tag push)
-or dispatches `electron-release.yml` with `publish`. Nothing leaves the machine
-until you type the tag name to confirm. See docs/RELEASING.md.
+Asks first (channel, version), shows the new tag next to the last release, and
+only then switches to an up-to-date `main` if needed. Bumps the three version
+files in lockstep, refreshes uv.lock, writes the CHANGELOG section, runs the
+version guards and opens the release pull request. Run it again once that
+merges: main then has the version, so it starts `release.yml`, which builds the
+desktop installers and publishes them as a GitHub release with its tag. Nothing
+leaves the machine until you type the tag name to confirm.
 """
 from __future__ import annotations
 
@@ -38,19 +37,6 @@ RELEASE_FILES = [
     "package.json", "pyproject.toml", "backend/core/version.py", "uv.lock", "CHANGELOG.md",
     "changelog.d",
 ]
-# Platforms whose installers are signed. Kept apart from the table below so that
-# what the helper prints is plain platform names, never anything derived from the
-# credential-name table (a static analyser treats that table as sensitive).
-PLATFORMS = ("macOS", "Windows")
-# Repo variable names electron-release.yml reads to sign each platform's
-# installers. Only names are listed and checked here, never values.
-SIGNING_ENV_NAMES = {
-    "macOS": (
-        "ELECTRON_MACOS_CSC_LINK", "ELECTRON_MACOS_CSC_KEY_PASSWORD",
-        "APPLE_API_KEY", "APPLE_API_KEY_ID", "APPLE_API_ISSUER",
-    ),
-    "Windows": ("ELECTRON_WINDOWS_CSC_LINK", "ELECTRON_WINDOWS_CSC_KEY_PASSWORD"),
-}
 _VERSION = re.compile(r"(\d+)\.(\d+)\.(\d+)(?:-beta\.(\d+))?")
 
 
@@ -246,73 +232,9 @@ def ensure_main() -> None:
     sh("git", "merge", "--ff-only", "origin/main")
 
 
-def unsigned_platforms() -> tuple[list[str], bool]:
-    """Platforms whose signing secrets are missing, and whether the list is a guess.
-
-    A guess (gh could not list secrets) treats every platform as unsigned so the
-    owner is asked rather than assuming installers will be signed.
-    """
-    result = subprocess.run(
-        ["gh", "secret", "list", "--json", "name", "--jq", ".[].name"],
-        cwd=ROOT, capture_output=True, text=True,
-    )
-    if result.returncode:
-        return list(PLATFORMS), True
-    present = set(result.stdout.split())
-    missing = [
-        platform for platform in PLATFORMS
-        if not all(name in present for name in SIGNING_ENV_NAMES[platform])
-    ]
-    return missing, False
-
-
-def ask_allow_unsigned() -> list[str]:
-    """Report signing per platform; return the platforms that would ship unsigned.
-
-    Raises SystemExit when the owner declines. An empty list means everything is
-    signed and no question is asked.
-    """
-    gaps, guessed = unsigned_platforms()
-    if not gaps:
-        print("Signing: macOS and Windows secrets are configured.")
-        return []
-    for platform in PLATFORMS:
-        state = (
-            "?  could not read repo secrets" if guessed
-            else "NO signing secrets (installers ship unsigned)" if platform in gaps
-            else "signed"
-        )
-        print(f"  {platform:8} {state}")
-    print("  (v0.5.6 also shipped unsigned installers; users see SmartScreen/Gatekeeper warnings.)")
-    answer = select_option(
-        f"Publish with unsigned {' and '.join(gaps)} installers?",
-        [("no", "cancel; add the secrets (docs/RELEASING.md → Credentials) or pick draft"),
-         ("yes", "publish anyway; the release notes disclose it")],
-    )
-    if answer != "yes":
-        raise SystemExit("Cancelled: configure signing, or choose draft.")
-    return gaps
-
-
-def dispatch_publish(tag: str, allow_unsigned: bool | list) -> None:
-    sh(
-        "gh", "workflow", "run", "electron-release.yml", "--ref", "main",
-        "-f", f"release_tag={tag}", "-f", "publish=true",
-        "-f", f"allow_unsigned={str(bool(allow_unsigned)).lower()}",
-    )
-
-
-def publish_existing(tag: str) -> None:
-    channel = channel_for(tag.removeprefix("v"))
-    if subprocess.run(["gh", "auth", "status"], cwd=ROOT, capture_output=True).returncode:
-        raise SystemExit("gh is not authenticated (run: gh auth login)")
-    unsigned = ask_allow_unsigned()
-    print(f"\nPublish {tag} ({channel}) from its existing build"
-          f"{' (UNSIGNED: ' + ', '.join(unsigned) + ')' if unsigned else ''}.")
-    if input(f"Type {tag} to confirm: ").strip() != tag:
-        raise SystemExit("Cancelled.")
-    dispatch_publish(tag, unsigned)
-    print("Dispatched electron-release.yml with publish=true. Watch: gh run list --workflow electron-release.yml")
+def dispatch_release() -> None:
+    """Start the workflow that builds main, tags it and publishes the release."""
+    sh("gh", "workflow", "run", "release.yml", "--ref", "main")
 
 
 def release(args: argparse.Namespace) -> None:
@@ -327,8 +249,8 @@ def release(args: argparse.Namespace) -> None:
     print(f"Last release: {last}    package.json on main: {current}")
     channel = select_option(
         "Release channel?",
-        [("stable", "GitHub latest, :stable Docker, all stores"),
-         ("beta", "opt-in prerelease, never latest, :beta Docker")],
+        [("stable", "GitHub latest release"),
+         ("beta", "GitHub prerelease, never latest")],
     )
     suggestion = next_version(current, channel, tags)
     shape = "X.Y.Z-beta.N, e.g. 0.5.7-beta.1" if channel == "beta" else "X.Y.Z"
@@ -338,20 +260,13 @@ def release(args: argparse.Namespace) -> None:
         raise SystemExit(f"{version} is not a {channel} version ({shape})")
     tag = f"v{version}"
     check_ready(tag)
-    mode = select_option(
-        "Draft or publish?",
-        [("draft", "build only, nothing public; publish later"),
-         ("publish", "build and publish now")],
-    )
-    unsigned = ask_allow_unsigned() if mode == "publish" else []
-
     switch = (
         f"switch from {branch} to main, " if branch != "main" else ""
     ) + (f"fast-forward main by {behind} commits, " if behind not in ("0", "?") else "")
     # main only changes through pull requests, so a release takes two runs: the
     # first opens the release PR, the second (after it merges) tags main.
     on_main = current == version
-    build = f"tag {tag}, push tag{', publish' if mode == 'publish' else ' (draft; publish later with --publish)'}"
+    build = f"build the installers, tag {tag} and publish the GitHub release"
     steps = (
         f"{switch}{build}  (main already has {version})" if on_main else
         f"""{switch}set package.json + pyproject.toml + backend/core/version.py to {version},
@@ -361,14 +276,14 @@ def release(args: argparse.Namespace) -> None:
     )
     print(f"""
 Release plan
-  channel   {channel}  ({'GitHub prerelease, never latest; :beta Docker' if channel == 'beta' else 'GitHub latest; :stable Docker'})
+  channel   {channel}  ({'GitHub prerelease, never latest' if channel == 'beta' else 'GitHub latest'})
   new tag   {tag}   (last release {last})
-  mode      {mode}{'  (UNSIGNED: ' + ', '.join(unsigned) + ')' if unsigned else ''}
+  signing   none (users see SmartScreen/Gatekeeper warnings)
   steps     {steps}""")
     if args.dry_run:
         print("\n--dry-run: nothing changed.")
         return
-    action = "tags main" if on_main else "opens the release pull request"
+    action = "publishes a release from main" if on_main else "opens the release pull request"
     if input(f"\nThis {action}. Type {tag} to confirm: ").strip() != tag:
         raise SystemExit("Cancelled.")
 
@@ -376,19 +291,9 @@ Release plan
     if not on_main:
         open_release_pr(version, tag)
         return
-    print(f"main already has {version}; tagging it.")
-    sh("git", "tag", tag)
-    sh("git", "push", "origin", tag)
-    if mode == "publish":
-        # The tag push starts a build-only run; the dispatch builds and publishes.
-        runs = sh("gh", "run", "list", "--workflow", "electron-release.yml", "--branch", tag,
-                  "--event", "push", "--json", "databaseId", "--jq", ".[].databaseId", capture=True)
-        for run_id in runs.split():
-            sh("gh", "run", "cancel", run_id, check=False)
-        dispatch_publish(tag, unsigned)
-        print(f"\nPublishing {tag}. Then verify: docs/RELEASING.md → Beta channel / verification table.")
-    else:
-        print(f"\nDraft build started for {tag}. Publish later: make release-publish TAG={tag}")
+    print(f"main already has {version}; starting the release build.")
+    dispatch_release()
+    print(f"\nStarted release.yml for {tag}. Watch: gh run list --workflow release.yml")
 
 
 def open_release_pr(version: str, tag: str) -> None:
@@ -443,18 +348,13 @@ def publish_release_branch(branch: str, version: str, tag: str) -> None:
                      "files, uv.lock, and the CHANGELOG section folded from changelog.d.")
     sh("git", "switch", "main")
     print(f"\nOpened the release pull request from {branch}. Once it merges, run "
-          f"`make release` again with {version}: it tags main and starts the build.")
+          f"`make release` again with {version}: it starts the release build.")
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--dry-run", action="store_true", help="show the plan and change nothing")
-    parser.add_argument("--publish", metavar="TAG", help="publish an existing draft build of TAG")
-    args = parser.parse_args()
-    if args.publish:
-        publish_existing(args.publish)
-    else:
-        release(args)
+    release(parser.parse_args())
 
 
 if __name__ == "__main__":
