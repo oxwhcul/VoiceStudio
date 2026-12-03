@@ -71,20 +71,6 @@ def test_partial_api_credentials_are_refused_before_packaging(tmp_path, missing)
     assert not list(tmp_path.iterdir())
 
 
-def test_release_workflow_uses_api_secrets_and_prepares_a_key_file():
-    import yaml
-    workflow = ROOT / ".github/workflows/electron-release.yml"
-    jobs = yaml.safe_load(workflow.read_text(encoding="utf-8"))["jobs"]
-    steps = [step for job in jobs.values() for step in job.get("steps", [])]
-    packaging = next(step for step in steps if "CSC_LINK" in step.get("env", {}))
-    for name in API:
-        assert f"secrets.{name}" in packaging["env"][name]
-    assert "APPLE_ID" not in packaging["env"]
-    assert "APPLE_APP_SPECIFIC_PASSWORD" not in packaging["env"]
-    assert packaging["working-directory"] == "electron"
-    assert 'source "$RUNNER_TEMP/prepare-apple-notarization.sh"' in packaging["run"]
-
-
 @pytest.mark.skipif(os.name == "nt", reason="Exercises the macOS packaging shell")
 def test_old_tag_packaging_uses_workflow_helper_and_overrides_legacy_config(tmp_path):
     import yaml

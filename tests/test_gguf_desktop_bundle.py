@@ -54,33 +54,6 @@ def test_build_workflow_is_reusable_and_uploads_every_runtime_file():
         assert f'"{platform}":' in job["runs-on"]
 
 
-@pytest.mark.parametrize("name", ["electron-release.yml", "electron-build.yml"])
-def test_every_installer_job_packages_the_runtime_its_backend_resolves(name):
-    wf = _workflow(name)
-    build = wf["jobs"]["omnivoice-tts"]
-    assert build["uses"] == "./.github/workflows/build-omnivoice-tts.yml"
-    assert build["with"]["desktop"] == "true"
-    package = wf["jobs"]["package"]
-    needs = package["needs"] if isinstance(package["needs"], list) else [package["needs"]]
-    assert "omnivoice-tts" in needs
-    assert package["env"]["VOICESTUDIO_OMNIVOICE_TTS_PLATFORM"] == "${{ matrix.gguf_platform }}"
-    legs = package["strategy"]["matrix"]["include"]
-    assert {(leg["platform"], leg["arch"]) for leg in legs} == set(EXPECTED_SLUG)
-    for leg in legs:
-        assert leg["gguf_platform"] == EXPECTED_SLUG[(leg["platform"], leg["arch"])], leg
-    steps = [s.get("name") for s in package["steps"]]
-    stage = package["steps"][steps.index("Stage the OmniVoice GGUF runtime")]
-    assert stage["with"]["name"] == "omnivoice-tts-${{ matrix.gguf_platform }}"
-    assert stage["with"]["path"] == "electron/build/omnivoice-tts"
-    # Staged before the packaging contract first runs (check:electron).
-    assert steps.index("Stage the OmniVoice GGUF runtime") < steps.index("Validate and build Electron")
-
-
-def test_release_builds_the_runtime_from_the_release_ref():
-    build = _workflow("electron-release.yml")["jobs"]["omnivoice-tts"]
-    assert "release_tag" in build["with"]["ref"]
-
-
 def test_packaged_layout_matches_the_backend_lookup(monkeypatch):
     # Without OMNIVOICE_GGUF_BIN_DIR the lookup is `<root>/bin`: resources/bin
     # for a backend that runs from resources/ (store builds, a selected Python).

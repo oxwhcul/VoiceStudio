@@ -355,32 +355,6 @@ def test_security_change_detection_runs_everything_off_pull_requests(tmp_path):
     assert _security_detect("modified\tdocs/a.md", tmp_path, event="push") == "code=true"
 
 
-# --- docker.yml: skip the image build for changes that cannot alter the image -----------
-
-DOCKER = yaml.safe_load((ROOT / ".github/workflows/docker.yml").read_text(encoding="utf-8"))
-
-
-def test_docker_main_pushes_skip_docs_and_tests_but_keep_runtime_changes():
-    ignored = set(DOCKER[True]["push"]["paths-ignore"])
-    assert {"docs/**", "mobile/**", "changelog.d/**"} <= ignored
-    # Markdown and tests skip images by owner policy. Docker Hub text publishes
-    # separately; test_docker_workflow.py validates that lightweight trigger.
-    for path in ("README.md", "deploy/dockerhub-overview.md", "tests/test_api.py", "electron/tests/installer.test.mjs"):
-        assert any(_matches(path, pattern) for pattern in ignored), path
-    for path in ("deploy/Dockerfile", "backend/main.py",
-                 ".github/workflows/docker.yml", "pyproject.toml"):
-        assert not any(_matches(path, pattern) for pattern in ignored), path
-    assert "paths-ignore" not in (DOCKER[True].get("release") or {})
-
-
-def _matches(path, pattern):
-    import fnmatch
-    # GitHub's leading **/ also matches zero directory segments.
-    return fnmatch.fnmatchcase(path, pattern) or (
-        pattern.startswith("**/") and fnmatch.fnmatchcase(path, pattern[3:])
-    )
-
-
 def test_fork_pull_requests_wait_for_approval_before_any_job_runs():
     jobs = WORKFLOW["jobs"]
     gate = jobs["approve-external"]

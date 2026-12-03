@@ -23,14 +23,14 @@ name: Build omnivoice-tts
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, dev]
     paths:
       - backend/engines/omnivoice_gguf/quant_map.json
       - scripts/build-omnivoice-tts.sh
       - scripts/lib/omnivoice-vulkan.sh
       - .github/workflows/build-omnivoice-tts.yml
   push:
-    branches: [main]
+    branches: [main, dev]
     paths:
       - backend/engines/omnivoice_gguf/quant_map.json
       - scripts/build-omnivoice-tts.sh

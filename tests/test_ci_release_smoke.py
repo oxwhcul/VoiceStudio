@@ -22,7 +22,7 @@ def _workflow(name: str) -> dict:
 
 CI = _workflow("ci.yml")
 JOB = CI["jobs"]["release-smoke"]
-RELEASE = _workflow("electron-release.yml")["jobs"]["package"]
+RELEASE = _workflow("electron-build.yml")["jobs"]["package"]
 
 
 def _runs(job: dict) -> str:
@@ -109,11 +109,7 @@ def test_the_bundled_uv_is_staged_by_one_script_everywhere():
     assert (ROOT / script).is_file()
     assert f"node {script}" in _runs(JOB)
     assert f"node {script}" in _runs(_workflow("electron-build.yml")["jobs"]["package"])
-    # The release may rebuild an older tag, so it loads the helper from its own commit.
-    release = _runs(RELEASE)
-    assert f"contents/{script}?ref=$GITHUB_SHA" in release
-    assert 'node "$RUNNER_TEMP/stage-bundled-uv.mjs"' in release
-    for job in (JOB, RELEASE, _workflow("electron-build.yml")["jobs"]["package"]):
+    for job in (JOB, RELEASE):
         assert "<<'NODE'" not in _runs(job)
 
 

@@ -23,7 +23,7 @@ on:
       - "electron/src/renderer/src/features/home/contributors/**"
       - ".github/workflows/mobile.yml"
   push:
-    branches: [main]
+    branches: [main, dev]
     paths:
       - "mobile/**"
       - "docs/logo.svg"

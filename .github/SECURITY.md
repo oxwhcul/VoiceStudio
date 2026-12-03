@@ -68,20 +68,6 @@ Every pull request and push to `main` runs [`.github/workflows/security.yml`](wo
 Pull requests are additionally reviewed by the **CodeRabbit** and **Greptile**
 GitHub Apps on creation.
 
-## Source archives
-
-GitHub source ZIPs and tarballs omit `tests/test_scam_guard.py` through
-`.gitattributes` (`export-ignore`). This repository-only moderation test contains
-copied scam commands and encoded-command examples that can trigger antivirus
-heuristics when distributed as source text. Git clones and CI retain the test
-and its full coverage; the moderation script and application/build files remain
-in source archives. Clone the repository to run the complete test suite.
-
-This packaging precaution does not establish which file caused an antivirus
-verdict or guarantee a clean scan. Confirm any reported detection against the
-specific file inside the archive and rescan a newly generated archive after a
-change.
-
 ### Manual VirusTotal check
 
 Run `make virustotal` to create and upload the **committed HEAD** source ZIP,
@@ -89,19 +75,6 @@ using the same archive exclusions as GitHub. Commit changes before checking a
 future source download. To check an existing ZIP, installer, or individual
 public script, use `make virustotal FILE=/path/to/file` instead. Local edits and
 untracked files are not included in the default archive.
-
-For a remote scan, set the repository Actions secret `VIRUSTOTAL_API_KEY` and
-manually dispatch [the VirusTotal workflow](workflows/virustotal.yml):
-
-```bash
-gh workflow run virustotal.yml --repo debpalash/VoiceStudio --ref main
-```
-
-The workflow must first be merged into the default branch. It scans the
-selected branch's committed source ZIP, keeps API usage serial, and adds the
-report link and vendor results to the Actions run summary even if detections
-fail the job. Local `make virustotal` cannot read repository Actions secrets;
-it uses the local prompt/environment described below.
 
 The command asks for your API key at a hidden prompt without saving it, or reads
 `VIRUSTOTAL_API_KEY` from the environment. Obtain a key from your

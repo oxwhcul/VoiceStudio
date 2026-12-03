@@ -151,13 +151,6 @@ def test_a_failing_lookup_never_blocks_the_release(release, monkeypatch, tmp_pat
     assert "Contributors section skipped" in capsys.readouterr().err
 
 
-def test_the_release_workflow_passes_the_repository_to_both_prepare_calls():
-    workflow = (ROOT / ".github/workflows/electron-release.yml").read_text(encoding="utf-8")
-    calls = [l for l in workflow.splitlines() if "prepare_electron_release.py --assets" in l]
-    assert len(calls) == 4  # tag and rehearsal variants of both calls
-    assert all('--repo "$GITHUB_REPOSITORY"' in l for l in calls)
-
-
 @pytest.mark.parametrize("answer", ["", "\n", "v0.5.6\n", "v0.5.6 \n"])
 def test_an_answer_without_a_previous_release_skips_credits_instead_of_crashing(
     release, answer, capsys

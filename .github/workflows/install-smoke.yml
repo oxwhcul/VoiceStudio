@@ -60,7 +60,7 @@ on:
       - '.github/scripts/apt-retry.sh'
       - '.github/workflows/install-smoke.yml'
   push:
-    branches: [main]
+    branches: [main, dev]
     paths:
       - 'scripts/install.sh'
       - 'scripts/install.ps1'

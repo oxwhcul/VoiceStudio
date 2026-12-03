@@ -1,7 +1,7 @@
 name: CosyVoice dependency smoke
 on:
   pull_request:
-    branches: [main]
+    branches: [main, dev]
     paths:
       - 'backend/services/sidecar_install.py'
       - 'backend/engines/cosyvoice_subprocess/**'

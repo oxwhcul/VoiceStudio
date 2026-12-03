@@ -78,29 +78,6 @@ def test_generated_config_is_git_ignored_and_excluded_from_web_and_preload_defin
     assert "__SUPERMETRY_APP_CONFIG__" in source.split("main: {", 1)[1].split("preload: {", 1)[0]
 
 
-def test_release_artifact_jobs_receive_only_build_time_intake_credentials():
-    import yaml
-    jobs = {"electron-release.yml": ["package"], "electron-build.yml": ["package"],
-        "mobile-release.yml": ["android", "ios"], "ios-testflight.yml": ["testflight"],
-        "android-play-internal.yml": ["play-internal"], "mac-app-store.yml": ["package"],
-        "microsoft-store.yml": ["package"], "snap-store.yml": ["package"]}
-    for filename, names in jobs.items():
-        workflow = yaml.safe_load((ROOT / ".github/workflows" / filename).read_text(encoding="utf-8"))
-        for name in names:
-            job = workflow["jobs"][name]
-            assert not any(key.startswith("SUPERMETRY_") for key in job.get("env", {}))
-            configured = [step for step in job["steps"] if "SUPERMETRY_APP_ID" in step.get("env", {})]
-            assert configured, (filename, name)
-            for step in configured:
-                env = step["env"]
-                assert env["SUPERMETRY_APP_ID"] == "${{ secrets.SUPERMETRY_APP_ID }}"
-                assert env["SUPERMETRY_INGEST_KEY"] == "${{ secrets.SUPERMETRY_INGEST_KEY }}"
-                assert env["SUPERMETRY_APP_HOST"] == "${{ vars.SUPERMETRY_APP_HOST || secrets.SUPERMETRY_APP_HOST }}"
-                assert "SUPERMETRY_DIAGNOSTICS_SESSION_PINGS" not in env
-                assert "bun run check:electron" not in step.get("run", "")
-                assert not any(command in step.get("run", "") for command in ("bun run test", "vp test", "pytest", "testDebugUnitTest"))
-
-
 def test_no_workflow_reads_app_credentials_from_public_repository_variables():
     for workflow in (ROOT / ".github/workflows").glob("*.yml"):
         source = workflow.read_text(encoding="utf-8")

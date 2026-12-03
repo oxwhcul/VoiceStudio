@@ -27,7 +27,7 @@ and Windows SmartScreen shows a warning.
 
 Signed: the Windows installers (`VoiceStudio-<version>-win-x64.exe` and
 `VoiceStudio-<version>-win-arm64.exe`) produced by the release workflow
-[`electron-release.yml`](../.github/workflows/electron-release.yml) from a tagged
+`electron-release.yml` from a tagged
 commit of this repository. Only artifacts built by that workflow from the
 repository source are submitted; nothing is signed from a developer machine.
 

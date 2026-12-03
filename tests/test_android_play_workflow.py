@@ -31,40 +31,6 @@ def load(path):
     return yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
 
 
-def test_workflow_is_manual_main_only_and_read_only():
-    workflow = load(WORKFLOW)
-    assert set(workflow["on"]) == {"workflow_dispatch"}
-    assert workflow["permissions"] == {"contents": "read"}
-    job = workflow["jobs"]["play-internal"]
-    assert job["if"] == "github.ref == 'refs/heads/main'"
-    assert job["environment"] == "google-play"
-    assert "env" not in job
-
-
-def test_workflow_uploads_only_a_verified_release_bundle_to_internal():
-    steps = load(WORKFLOW)["jobs"]["play-internal"]["steps"]
-    names = [step.get("name") for step in steps]
-    assert names.index("Verify bundle signature") < names.index("Upload to Play internal testing")
-    upload = steps[names.index("Upload to Play internal testing")]
-    assert upload["with"]["track"] == "internal"
-    assert upload["with"]["packageName"] == "sh.voicestudio.mobile"
-    cleanup = steps[-1]
-    assert cleanup["name"] == "Remove upload keystore" and cleanup["if"] == "always()"
-    build = steps[names.index("Build signed bundle")]
-    assert "scripts/android_version_code.py" in build["run"] and ":app:bundleRelease" in build["run"]
-
-
-def test_play_installs_the_native_build_toolchain():
-    """The store workflow must provide the same pinned toolchain as releases."""
-    steps = load(WORKFLOW)["jobs"]["play-internal"]["steps"]
-    setup = next(step for step in steps if step.get("name") == "NDK and CMake")
-    assert "mobile/android/install-sdk-packages.sh" in setup["run"]
-    installer = (WORKFLOW.parents[2] / "mobile/android/install-sdk-packages.sh").read_text(encoding="utf-8")
-    assert '"ndk;27.1.12297006"' in installer
-    assert '"cmake;3.22.1"' in installer
-    assert steps.index(setup) < next(i for i, step in enumerate(steps) if step.get("name") == "Build signed bundle")
-
-
 @pytest.fixture(scope="module")
 def signed_bundle_fixtures(tmp_path_factory):
     """Build real signed archives, including a second trusted co-signer."""
@@ -104,39 +70,6 @@ def signed_bundle_fixtures(tmp_path_factory):
         "-storepass", "fixture-password", "-alias", "extra", "-file", str(root / "other.cer"),
     ], check=True, capture_output=True)
     return root
-
-
-@pytest.mark.parametrize("kind", ["upload", "unsigned", "tampered", "debug", "other", "cosigned"])
-def test_workflow_verifies_its_actual_upload_key(signed_bundle_fixtures, tmp_path, kind):
-    """Accept only an intact archive signed solely by the configured upload key."""
-    # Run the workflow's real verification against signed archives. Play upload
-    # certificates are normally self-signed; the expected keystore is the trust anchor.
-    fixture = signed_bundle_fixtures
-    target = tmp_path / "app/build/outputs/bundle/release/app-release.aab"
-    target.parent.mkdir(parents=True)
-    shutil.copyfile(fixture / f"{'upload' if kind == 'tampered' else kind}.aab", target)
-    keystore = {"debug": "debug", "cosigned": "extra-trusted"}.get(kind, "upload")
-    shutil.copyfile(fixture / f"{keystore}.jks", tmp_path / "upload.jks")
-    if kind == "tampered":
-        with zipfile.ZipFile(target, "a") as bundle:
-            bundle.writestr("injected.txt", "unsigned content")
-    step = next(step for step in load(WORKFLOW)["jobs"]["play-internal"]["steps"] if step.get("name") == "Verify bundle signature")
-    result = subprocess.run(["bash", "-e", "-o", "pipefail", "-c", step["run"]],
-        cwd=tmp_path, capture_output=True, text=True,
-        env={**os.environ, "RUNNER_TEMP": str(tmp_path), "KEYSTORE_PASSWORD": "fixture-password", "KEY_ALIAS": "upload"})
-    assert (result.returncode == 0) == (kind == "upload"), result.stdout + result.stderr
-
-
-def test_signed_android_workflows_share_build_number_source_and_serialization():
-    play = load(WORKFLOW)["jobs"]["play-internal"]
-    release = load(ROOT / ".github/workflows/mobile-release.yml")["jobs"]["android"]
-    assert play["concurrency"] == release["concurrency"]
-    assert play["concurrency"]["cancel-in-progress"] == "false"
-    for job in (play, release):
-        build = next(step for step in job["steps"] if "VOICESTUDIO_ANDROID_VERSION_CODE" in step.get("run", ""))
-        assert 'python3 "$GITHUB_WORKSPACE/scripts/android_version_code.py"' in build["run"]
-        assert "GITHUB_RUN_NUMBER" not in build["run"]
-        assert "GITHUB_RUN_ATTEMPT" not in build["run"]
 
 
 def test_build_numbers_advance_across_workflows_and_reruns(monkeypatch):
@@ -189,14 +122,3 @@ def test_mobile_ci_configures_a_beta_version():
     steps = load(MOBILE)["jobs"]["android"]["steps"]
     step = next(step for step in steps if step.get("name") == "Beta version configures")
     assert "-beta.1" in step["run"] and ":app:printAppVersion" in step["run"]
-
-
-def test_store_app_id_matches_on_both_platforms_and_the_upload():
-    # The shared mobile contract ships both apps under one store identity.
-    ios = load(ROOT / "mobile" / "ios" / "VoiceStudio" / "project.yml")
-    bundle_id = ios["targets"]["VoiceStudio"]["settings"]["base"]["PRODUCT_BUNDLE_IDENTIFIER"]
-    assert bundle_id == "sh.voicestudio.mobile"
-    assert f'applicationId = "{bundle_id}"' in GRADLE.read_text(encoding="utf-8")
-    steps = load(WORKFLOW)["jobs"]["play-internal"]["steps"]
-    upload = next(step for step in steps if step.get("name") == "Upload to Play internal testing")
-    assert upload["with"]["packageName"] == bundle_id

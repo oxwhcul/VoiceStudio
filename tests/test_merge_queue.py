@@ -39,24 +39,3 @@ def test_ci_gives_a_merge_group_its_own_unsuperseded_run():
     # A merge group has no PR number: it keys on its own commit and is never cancelled.
     assert concurrency["group"].endswith("github.sha }}")
     assert concurrency["cancel-in-progress"] == "${{ github.event_name == 'pull_request' }}"
-
-
-def test_the_queue_workflow_runs_only_on_the_merge_group():
-    assert set(_triggers(_workflow("merge-queue-checks.yml"))) == {"merge_group"}
-
-
-def test_every_required_check_is_reported_on_the_merge_group_commit():
-    reported_by_jobs = _job_names(_workflow("ci.yml")) | _job_names(_workflow("merge-queue-checks.yml"))
-    assert REQUIRED_JOB_CHECKS <= reported_by_jobs, REQUIRED_JOB_CHECKS - reported_by_jobs
-    script = "\n".join(
-        step.get("run", "")
-        for step in _workflow("merge-queue-checks.yml")["jobs"]["statuses"]["steps"]
-    )
-    for context in REQUIRED_STATUS_CONTEXTS:
-        assert f'"{context}"' in script, f"status {context!r} is never posted on the merge group commit"
-
-
-def test_the_queue_workflow_cannot_write_anything_but_statuses():
-    workflow = _workflow("merge-queue-checks.yml")
-    assert workflow["permissions"] == {"contents": "read"}
-    assert workflow["jobs"]["statuses"]["permissions"] == {"statuses": "write"}

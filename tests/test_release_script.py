@@ -342,14 +342,6 @@ def test_draft_never_asks_about_signing(release, monkeypatch):
     assert not any(c[0] == "dispatch" for c in calls)
 
 
-def test_signing_names_match_what_the_release_workflow_reads(release):
-    assert set(release.PLATFORMS) == set(release.SIGNING_ENV_NAMES)
-    workflow = (ROOT / ".github/workflows/electron-release.yml").read_text(encoding="utf-8")
-    for names in release.SIGNING_ENV_NAMES.values():
-        for name in names:
-            assert f"secrets.{name}" in workflow, f"{name} is not used by electron-release.yml"
-
-
 def test_a_version_already_on_main_is_tagged_without_touching_main(release, monkeypatch, capsys):
     """The second run, after the release PR merged: tag main, change nothing."""
     tag = "v0.5.7-beta.1"

@@ -94,44 +94,6 @@ def _release_workflow() -> dict:
     return yaml.safe_load((WORKFLOWS / "electron-release.yml").read_text(encoding="utf-8"))
 
 
-def test_release_workflow_stamps_the_channel_into_every_feed():
-    workflow = _release_workflow()
-    assert workflow["jobs"]["validate"]["outputs"]["channel"]
-    env = workflow["jobs"]["package"]["env"]["VOICESTUDIO_UPDATE_CHANNEL"]
-    assert "needs.validate.outputs.channel" in env
-    assert "electron-stable" not in env, "a hardcoded stable feed would ship betas to stable users"
-
-
-def test_a_beta_is_never_published_as_latest():
-    steps = {s["name"]: s for s in _release_workflow()["jobs"]["release"]["steps"] if "name" in s}
-    publish = steps["Publish only when explicitly requested"]["run"]
-    beta_branch, stable_branch = publish.split("else")
-    assert "--prerelease=true" in beta_branch and "--latest=false" in beta_branch
-    assert "--latest" in stable_branch and "--prerelease=false" in stable_branch
-    draft = steps["Create or update draft"]["run"]
-    assert 'CHANNEL" = beta' in draft and '--prerelease="$PRERELEASE"' in draft
-
-
-def test_only_stable_moves_the_stable_container_tags():
-    run = next(
-        s["run"]
-        for s in _release_workflow()["jobs"]["release"]["steps"]
-        if s.get("name") == "Publish release container images"
-    )
-    assert 'CHANNEL" = stable' in run and 'promote_stable="$PROMOTE"' in run
-    docker = (WORKFLOWS / "docker.yml").read_text(encoding="utf-8")
-    assert docker.count('test "$PROMOTE_STABLE" != "true"') == 3, "every flavor must refuse"
-    for line in docker.splitlines():
-        if "pattern={{major}}.{{minor}}" in line or "value=stable" in line:
-            assert "!contains(github.ref, '-')" in line, f"beta must not move: {line.strip()}"
-
-
-def test_snap_store_skips_beta_tags():
-    snap = yaml.safe_load((WORKFLOWS / "snap-store.yml").read_text(encoding="utf-8"))
-    assert "-beta." in snap["jobs"]["package"]["if"]
-    assert snap["jobs"]["upload"]["needs"] == "package"
-
-
 def test_every_electron_channel_regex_accepts_beta():
     config = (ROOT / "electron" / "electron-builder.config.mjs").read_text(encoding="utf-8")
     assert "stable|beta" in config
@@ -149,42 +111,3 @@ def test_appimage_update_info_contract_matches_the_embed_script():
     assert "isBeta ? releaseTag : 'latest'" in embed
     assert "channel.startsWith('electron-beta-') ? `v${version}` : 'latest'" in contract
     assert "|latest|VoiceStudio-" not in contract, "contract must not hardcode latest"
-
-
-@pytest.mark.parametrize(
-    "channel,latest,ok",
-    [("beta", "v0.5.7", True), ("beta", "v0.5.8-beta.2", False),
-     ("beta", "v0.5.8-beta.1", False),  # any beta served as latest reaches stable users
-     ("stable", "v0.5.8", True), ("stable", "v0.5.7", False)],
-)
-def test_publish_proves_where_latest_points(tmp_path, channel, latest, ok):
-    import os
-    import subprocess
-
-    git_bash = Path(os.environ.get("ProgramFiles", "")) / "Git/bin/bash.exe"
-    bash = None
-    for directory in [str(git_bash.parent), *os.environ.get("PATH", os.defpath).split(os.pathsep)]:
-        candidate = shutil.which("bash", path=directory)
-        if candidate and Path(candidate.replace("\\", "/")).parent.name.casefold() not in {"system32", "sysnative"}:
-            bash = candidate
-            break
-    if bash is None:
-        pytest.skip("Native Bash required; the WSL launcher does not preserve the test environment")
-
-    workflow = yaml.safe_load((ROOT / ".github/workflows/electron-release.yml").read_text(encoding="utf-8"))
-    step = next(s for s in workflow["jobs"]["release"]["steps"] if s.get("name") == "Publish only when explicitly requested")
-    fake = tmp_path / "bin"
-    fake.mkdir()
-    (fake / "gh").write_text(
-        f'#!/bin/sh\ncase "$*" in *releases/latest*) echo "{latest}";; esac\nexit 0\n',
-        encoding="utf-8",
-        newline="\n",
-    )
-    (fake / "gh").chmod(0o755)
-    tag = "v0.5.8-beta.2" if channel == "beta" else "v0.5.8"
-    env = dict(os.environ, PATH=f"{fake}{os.pathsep}{os.environ['PATH']}", CHANNEL=channel, TAG=tag,
-               GITHUB_REPOSITORY="debpalash/VoiceStudio", REHEARSAL="false")
-    script = tmp_path / "publish.sh"
-    script.write_text(step["run"], encoding="utf-8", newline="\n")
-    result = subprocess.run([bash, "-e", script.as_posix()], env=env, capture_output=True, text=True)
-    assert (result.returncode == 0) is ok, result.stdout + result.stderr
