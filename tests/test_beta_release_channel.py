@@ -14,10 +14,8 @@ from pathlib import Path
 import shutil
 
 import pytest
-import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
-WORKFLOWS = ROOT / ".github" / "workflows"
 
 
 @pytest.fixture
@@ -88,10 +86,6 @@ def test_prepare_rejects_a_tag_that_is_not_the_package_version(release_module, m
     Path("package.json").write_text(json.dumps({"version": "1.2.3-beta.2"}))
     with pytest.raises(ValueError, match="Tag must match"):
         release_module.prepare(tmp_path, "v1.2.3")
-
-
-def _release_workflow() -> dict:
-    return yaml.safe_load((WORKFLOWS / "electron-release.yml").read_text(encoding="utf-8"))
 
 
 def test_every_electron_channel_regex_accepts_beta():
