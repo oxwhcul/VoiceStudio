@@ -43,6 +43,72 @@ _TRANSIENT_MARKERS = (
 _SERVICE = None
 _WARM = False
 
+# -- model sources -----------------------------------------------------------
+
+#: Both repositories run their own Python (``trust_remote_code``), so each is
+#: loaded from a snapshot of one commit, never from a branch. The checkpoint pin
+#: matches ``runtime_revision`` in config/model_licenses.json.
+CHECKPOINT_REPO = "OpenMOSS-Team/MOSS-TTS-Nano-100M"
+CHECKPOINT_REVISION = "44502f80dbf9743528fa921cc544d662c685ebec"
+TOKENIZER_REPO = "OpenMOSS-Team/MOSS-Audio-Tokenizer-Nano"
+TOKENIZER_REVISION = "6aa02b01e445cc585582cf0ba480bc3ea6c8dd68"
+#: Upstream's default name, which the Hub redirects to CHECKPOINT_REPO.
+_CHECKPOINT_ALIASES = ("OpenMOSS-Team/MOSS-TTS-Nano",)
+_SHA = re.compile(r"[0-9a-f]{40}")
+
+
+def _snapshot_complete(path: str) -> bool:
+    """Whether a cached snapshot has its config, remote code and weights."""
+    root = Path(path)
+    try:
+        config = json.loads((root / "config.json").read_text(encoding="utf-8"))
+        modules = {
+            name.rsplit(".", 1)[0] + ".py"
+            for name in (config.get("auto_map") or {}).values()
+        }
+    except (OSError, ValueError, AttributeError):
+        return False
+    weights = any(root.glob("*.safetensors")) or (root / "pytorch_model.bin").is_file()
+    return weights and all((root / module).is_file() for module in modules)
+
+
+def _pinned_snapshot(repo: str, revision: str) -> str:
+    """The local directory holding ``repo`` at ``revision``, downloading if needed."""
+    from huggingface_hub import snapshot_download  # noqa: PLC0415
+
+    try:
+        cached = snapshot_download(repo, revision=revision, local_files_only=True)
+    except Exception:  # noqa: BLE001 — not cached yet; the download reports errors
+        cached = None
+    if cached and _snapshot_complete(cached):
+        return cached
+    return snapshot_download(repo, revision=revision)
+
+
+def _resolve_source(env: str, repo: str, revision: str, aliases: tuple = ()) -> str:
+    chosen = os.environ.get(env, "").strip()
+    if chosen and os.path.isdir(os.path.expanduser(chosen)):
+        return os.path.expanduser(chosen)  # the user's own files
+    if chosen and chosen != repo and chosen not in aliases:
+        repo, revision = chosen, os.environ.get(f"{env}_REVISION", "").strip()
+        if not _SHA.fullmatch(revision):
+            raise RuntimeError(
+                f"{env} names a repository that runs its own code. Set "
+                f"{env}_REVISION to the 40-character commit you reviewed."
+            )
+    return _pinned_snapshot(repo, revision)
+
+
+def resolve_checkpoint() -> str:
+    return _resolve_source(
+        "OMNIVOICE_MOSS_TTS_MODEL", CHECKPOINT_REPO, CHECKPOINT_REVISION, _CHECKPOINT_ALIASES
+    )
+
+
+def resolve_audio_tokenizer() -> str:
+    return _resolve_source("OMNIVOICE_MOSS_TTS_TOKENIZER", TOKENIZER_REPO, TOKENIZER_REVISION)
+
+
 # -- wire protocol -----------------------------------------------------------
 
 _send_lock = threading.Lock()
@@ -270,17 +336,11 @@ def _load_service(stdout):
         return _SERVICE
     _send(stdout, {"op": "progress", "stage": "loading_model", "percent": 0})
     with _heartbeat(stdout, "loading_model"):
-        from moss_tts_nano.defaults import (  # type: ignore[import-not-found]  # noqa: PLC0415
-            DEFAULT_AUDIO_TOKENIZER_PATH,
-            DEFAULT_CHECKPOINT_PATH,
-        )
         from moss_tts_nano_runtime import NanoTTSService  # type: ignore[import-not-found]  # noqa: PLC0415
 
         service = NanoTTSService(
-            checkpoint_path=os.environ.get("OMNIVOICE_MOSS_TTS_MODEL", DEFAULT_CHECKPOINT_PATH),
-            audio_tokenizer_path=os.environ.get(
-                "OMNIVOICE_MOSS_TTS_TOKENIZER", DEFAULT_AUDIO_TOKENIZER_PATH
-            ),
+            checkpoint_path=_with_retries(resolve_checkpoint),
+            audio_tokenizer_path=_with_retries(resolve_audio_tokenizer),
             # Upstream writes every synthesis to a file; keep them out of the
             # install folder (and see _handle_synthesize: one file, reused).
             output_dir=tempfile.mkdtemp(prefix="moss-tts-nano-"),

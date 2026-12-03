@@ -30,11 +30,23 @@ import pytest
 from core import analytics
 
 
+def _configure_site(monkeypatch, tmp_path):
+    """The shipped config names no site, so the tests supply their own."""
+    config = tmp_path / "analytics-config.json"
+    config.write_text(
+        '{"site": "testsite1234", "host": "https://app.supermetry.com",'
+        ' "appUrl": "https://app.example.test"}',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(analytics, "_CONFIG_PATH", config)
+
+
 @pytest.fixture()
 def sent(monkeypatch, tmp_path):
     """Isolated prefs + DATA_DIR + a fake transport recording captures."""
     from core import config, prefs
 
+    _configure_site(monkeypatch, tmp_path)
     monkeypatch.setattr(prefs, "_PREFS_PATH", str(tmp_path / "prefs.json"))
     monkeypatch.setattr(config, "DATA_DIR", str(tmp_path))
     monkeypatch.delenv("SUPERMETRY_SITE_ID", raising=False)
@@ -403,7 +415,7 @@ def test_uninstall_ping_info_written_when_enabled_and_removed_when_not(
     analytics.set_opted_in(True)
     assert info.exists()
     payload = json.loads(info.read_text(encoding="utf-8"))
-    assert payload["site"] == "oxxxnwyfwhx4"
+    assert payload["site"] == "testsite1234"
     assert payload["host"] == "https://app.supermetry.com"
     assert payload["profile_id"] == analytics.profile_id()
     assert payload["app_version"] == analytics._app_version()

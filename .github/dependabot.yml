@@ -5,6 +5,8 @@ updates:
   # as one grouped PR per week; major versions come as separate PRs.
   - package-ecosystem: github-actions
     directory: /
+    # No update pull requests in this copy.
+    open-pull-requests-limit: 0
     schedule:
       interval: weekly
     groups:

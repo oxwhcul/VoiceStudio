@@ -40,12 +40,24 @@ class _FakeTransport:
         pass
 
 
+def _configure_site(monkeypatch, tmp_path):
+    """The shipped config names no site, so the tests supply their own."""
+    config = tmp_path / "analytics-config.json"
+    config.write_text(
+        '{"site": "testsite1234", "host": "https://app.supermetry.com",'
+        ' "appUrl": "https://app.example.test"}',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(analytics, "_CONFIG_PATH", config)
+
+
 @pytest.fixture(autouse=True)
 def _isolate(monkeypatch, tmp_path):
     """Fresh prefs + isolated DATA_DIR + no override + no kill switch, per test,
     with a fake transport so no test opens a socket."""
     from core import config, prefs
 
+    _configure_site(monkeypatch, tmp_path)
     monkeypatch.setattr(prefs, "_PREFS_PATH", str(tmp_path / "prefs.json"))
     monkeypatch.setattr(config, "DATA_DIR", str(tmp_path))
     monkeypatch.delenv("SUPERMETRY_SITE_ID", raising=False)
@@ -70,10 +82,16 @@ def test_off_by_default_even_when_the_build_ships_a_destination(monkeypatch):
     assert analytics.enabled() is False
 
 
-def test_source_builds_have_a_destination_via_the_in_repo_default(monkeypatch):
-    """With no override, the committed public site id is the destination, so
-    source builds get the SAME consent flow as installers. Consent is still the
-    gate: available ≠ enabled."""
+def test_the_shipped_config_names_no_site():
+    import json
+    from pathlib import Path
+
+    shipped = Path(__file__).resolve().parents[1] / "config" / "analytics.json"
+    assert json.loads(shipped.read_text(encoding="utf-8"))["site"] == ""
+
+
+def test_a_configured_site_still_needs_consent(monkeypatch):
+    """A site in the config makes delivery available, not enabled."""
     assert analytics.token_configured() is True  # no override set by _isolate
     assert analytics.enabled() is False          # …but silence is still not consent
     analytics.set_opted_in(True)
@@ -82,7 +100,7 @@ def test_source_builds_have_a_destination_via_the_in_repo_default(monkeypatch):
 
 def test_the_env_site_beats_the_shared_config(monkeypatch):
     """A developer's own site overrides the committed one."""
-    assert analytics._destination()["site"] == "oxxxnwyfwhx4"
+    assert analytics._destination()["site"] == "testsite1234"
     monkeypatch.setenv("SUPERMETRY_SITE_ID", "devsite12345")
     assert analytics._destination()["site"] == "devsite12345"
 

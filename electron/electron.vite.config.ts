@@ -52,7 +52,11 @@ export default defineConfig({
     define,
     build: {
       minify: true,
-      rollupOptions: { input: resolve(__dirname, 'src/preload/index.ts') },
+      // A sandboxed renderer can only load a CommonJS preload.
+      rollupOptions: {
+        input: resolve(__dirname, 'src/preload/index.ts'),
+        output: { format: 'cjs', entryFileNames: '[name].cjs' },
+      },
     },
   },
   renderer: {

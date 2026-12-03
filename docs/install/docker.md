@@ -87,6 +87,8 @@ when the published port is loopback-only. That includes the runtime log
 the last-run crash report: they are readable only from loopback or with the
 key, because they contain host paths and crash records. Bare-server bootstrap
 discovery stays open without a key (`GET /system/info`, `GET /stats/usage`).
+The container does not start without `OMNIVOICE_API_KEY` unless it listens only
+on its own loopback or `OMNIVOICE_ALLOW_UNAUTHENTICATED=1` is set.
 Generate a key before using any Studio profile or `docker run` command below:
 
 ```bash
