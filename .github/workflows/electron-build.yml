@@ -16,8 +16,6 @@ jobs:
   omnivoice-tts:
     # The OmniVoice GGUF runtime each installer ships under resources/bin (#2780).
     uses: ./.github/workflows/build-omnivoice-tts.yml
-    with:
-      desktop: true
 
   package:
     needs: omnivoice-tts

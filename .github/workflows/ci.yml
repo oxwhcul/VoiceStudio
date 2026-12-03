@@ -21,8 +21,8 @@ permissions:
 # once queued 360 runs, most of them for commits already replaced). Pushes to main
 # and manual runs are keyed by commit, so every main commit still gets its own CI.
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ci-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref == 'refs/heads/dev' && 'dev') || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' && github.ref == 'refs/heads/dev' }}
 
 env:
   # Run all JavaScript actions on Node 24 (GH deprecates Node 20 in Sep 2026).
@@ -998,9 +998,6 @@ jobs:
           - os: macos-15
             label: macOS
             backend_supported: true
-          - os: macos-15-intel
-            label: macOS Intel
-            backend_supported: false
           - os: windows-2022
             label: Windows
             backend_supported: true
@@ -1112,31 +1109,9 @@ jobs:
       - name: Install Python deps (including PocketTTS)
         # PocketTTS is an opt-in engine, but installing its pinned extra here
         # proves that the same dependency set resolves on every supported local
-        # backend host. The Intel-Mac leg separately pins the documented
-        # unsupported contract: its UI is a remote-backend client only (#889).
+        # backend host.
         if: steps.pass.outputs.hit != 'true' && matrix.backend_supported
         run: bash scripts/uv-sync-retry.sh --extra pockettts
-
-      - name: Verify the documented Intel Mac contract
-        if: steps.pass.outputs.hit != 'true' && !matrix.backend_supported
-        shell: bash
-        run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          import platform
-          import tomllib
-
-          assert platform.system() == "Darwin"
-          assert platform.machine() == "x86_64"
-          root = Path.cwd()
-          project = tomllib.loads((root / "pyproject.toml").read_text("utf-8"))
-          extra = project["project"]["optional-dependencies"]["pockettts"]
-          assert extra == [
-              "pocket-tts==2.1.0 ; sys_platform != 'darwin' or platform_machine != 'x86_64'"
-          ]
-          docs = (root / "docs/install/macos.md").read_text("utf-8")
-          assert "Intel Macs are not supported" in docs
-          PY
 
       - name: Run smoke tests
         # Exercise credential paths and the Windows accept guard natively.

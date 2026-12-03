@@ -15,8 +15,8 @@
 # No `darwin-x86_64` leg: Intel Macs cannot run the local Python backend at
 # all (docs/install/macos.md), so a binary for them would never be spawned.
 #
-# electron-release.yml and electron-build.yml call this workflow
-# (`workflow_call`, `desktop: true`) and package each leg's artifact into the
+# electron-build.yml calls this workflow
+# (`workflow_call`) and package each leg's artifact into the
 # installer under `resources/bin/` (#2780). One build definition serves the
 # standalone check and every installer.
 name: Build omnivoice-tts
@@ -43,10 +43,6 @@ on:
         description: "Git ref to build (defaults to the calling run's ref)"
         type: string
         default: ''
-      desktop:
-        description: "Build only the platforms the desktop installers ship"
-        type: boolean
-        default: false
       retention_days:
         description: "Days to keep the runtime artifacts (0 keeps the repository default)"
         type: number
@@ -55,28 +51,25 @@ on:
 permissions:
   contents: read
 
+# A newer push to dev cancels the build it supersedes; every other run, including
+# calls from electron-build.yml, gets a group of its own.
+concurrency:
+  group: build-omnivoice-tts-${{ (github.event_name == 'push' && github.ref == 'refs/heads/dev' && 'dev') || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' }}
+
 jobs:
   build-omnivoice-tts:
     name: Build omnivoice-tts (${{ matrix.platform }})
     # Runner per platform. A lookup (not `include` entries) so `exclude` can
     # drop a platform: an `include` that matches no combination re-adds one.
-    runs-on: ${{ fromJSON('{"linux-x86_64":"ubuntu-latest","linux-aarch64":"ubuntu-24.04-arm","windows-x86_64":"windows-latest","darwin-arm64":"macos-15"}')[matrix.platform] }}
-    # linux-aarch64 (Apple Silicon under Asahi Linux) is experimental: the
-    # Vulkan (Honeykrisp GPU) build path is new and the hosted arm64 runner has
-    # no GPU — it validates that the binary builds; on-host Vulkan acceleration
-    # is exercised by users. darwin-arm64 compiles cleanly with
-    # -DGGML_METAL=ON at the pinned SHA (#2105) and is not experimental.
-    continue-on-error: ${{ matrix.platform == 'linux-aarch64' }}
+    runs-on: ${{ fromJSON('{"linux-x86_64":"ubuntu-latest","windows-x86_64":"windows-latest","darwin-arm64":"macos-15"}')[matrix.platform] }}
     # Bound worst-case cost: a hung leg (esp. the experimental darwin-arm64
     # Metal build) shouldn't run to GitHub's 6h ceiling burning runner minutes.
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        platform: [linux-x86_64, linux-aarch64, windows-x86_64, darwin-arm64]
-        # The installers ship no Linux ARM64 build, so desktop calls skip it.
-        exclude:
-          - platform: ${{ inputs.desktop && 'linux-aarch64' || 'none' }}
+        platform: [linux-x86_64, windows-x86_64, darwin-arm64]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

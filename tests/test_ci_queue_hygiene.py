@@ -17,21 +17,22 @@ def _load(name: str) -> dict:
     return yaml.safe_load((ROOT / ".github/workflows" / name).read_text(encoding="utf-8"))
 
 
-def test_ci_cancels_superseded_pr_runs_but_never_main_commits():
+def test_ci_cancels_superseded_pr_and_dev_runs_but_never_main_commits():
     concurrency = _load("ci.yml")["concurrency"]
     assert "pull_request.number" in concurrency["group"]
     assert concurrency["group"].endswith("github.sha }}"), "main pushes are keyed by commit"
-    assert concurrency["cancel-in-progress"] == "${{ github.event_name == 'pull_request' }}"
+    assert "&& 'dev')" in concurrency["group"], "dev pushes share one group"
+    assert concurrency["cancel-in-progress"] == "${{ github.event_name == 'pull_request' || github.event_name == 'push' && github.ref == 'refs/heads/dev' }}"
 
 
 def test_mobile_preserves_each_main_and_manual_validation():
     concurrency = _load("mobile.yml")["concurrency"]
     # A shared main group retains only one pending run even when cancellation
-    # is false. Each push/dispatch needs its own group; only PRs supersede.
+    # is false. Each main push/dispatch needs its own group; PRs and dev supersede.
     assert concurrency["group"] == (
-        "mobile-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}"
+        "mobile-${{ (github.event_name == 'pull_request' || github.event_name == 'push' && github.ref == 'refs/heads/dev') && github.ref || github.run_id }}"
     )
-    assert concurrency["cancel-in-progress"] == "${{ github.event_name == 'pull_request' }}"
+    assert concurrency["cancel-in-progress"] == "${{ github.event_name == 'pull_request' || github.event_name == 'push' && github.ref == 'refs/heads/dev' }}"
 
 
 def test_mobile_builds_on_pull_requests_only_for_mobile_changes():

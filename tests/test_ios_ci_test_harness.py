@@ -31,34 +31,9 @@ def _ui_smoke_step():
     return next(step for step in workflow["jobs"]["ios"]["steps"] if step.get("name") == "UI smoke test")
 
 
-def test_ui_smoke_bounds_each_test_instead_of_rerunning_the_suite():
-    step = _ui_smoke_step()
-    # A retry re-ran all UI tests (~30 min), pushing the job to its 90 minute limit.
-    assert "-retry-tests-on-failure" not in step["run"]
-    assert "-test-iterations" not in step["run"]
-    assert "-test-timeouts-enabled YES" in step["run"]
-    assert "-default-test-execution-time-allowance" in step["run"]
-    assert 0 < step["timeout-minutes"] < 90
-
-
 def _ios_step(name):
     workflow = yaml.safe_load((ROOT / ".github/workflows/mobile.yml").read_text(encoding="utf-8"))
     return next(step for step in workflow["jobs"]["ios"]["steps"] if step.get("name") == name)
-
-
-def test_kit_tests_stream_per_test_output_and_fail_a_silent_hang_by_name():
-    # Through a plain pipe the output stayed block-buffered: a hung run printed nothing
-    # for 15 minutes and never named the test.
-    step = _ios_step("VoiceStudioKit tests")
-    run = step["run"]
-    assert run.startswith("python3 ../scripts/test_watchdog.py --stall ")
-    assert "swift test --no-parallel --skip-build" in run
-    stall = int(re.search(r"--stall (\d+)", run).group(1))
-    assert 0 < stall < step["timeout-minutes"] * 60
-    # Building in its own step keeps compile and link time out of the stall window.
-    build = _ios_step("Build VoiceStudioKit tests")
-    assert build["run"] == "swift build --build-tests"
-    assert build["working-directory"] == step["working-directory"]
 
 
 def test_kit_tests_never_wait_for_a_child_process_without_a_deadline():

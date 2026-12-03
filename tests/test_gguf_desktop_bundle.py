@@ -38,7 +38,7 @@ def _workflow(name: str) -> dict:
 def test_build_workflow_is_reusable_and_uploads_every_runtime_file():
     wf = _workflow("build-omnivoice-tts.yml")
     call = wf["on"]["workflow_call"]["inputs"]
-    assert {"ref", "desktop"} <= set(call)
+    assert "ref" in call
     job = wf["jobs"]["build-omnivoice-tts"]
     assert job["steps"][0]["with"]["ref"] == "${{ inputs.ref }}"
     upload = next(s for s in job["steps"] if s.get("name") == "Upload binary artifact")
@@ -47,8 +47,7 @@ def test_build_workflow_is_reusable_and_uploads_every_runtime_file():
                     "bin/vcruntime140*.dll", "bin/checksums.sha256"):
         assert pattern in paths
     assert upload["with"]["if-no-files-found"] == "error"
-    # A matrix `include` that matches no combination re-adds it, which would
-    # defeat the desktop exclude; runners come from a lookup instead.
+    # Runners come from a lookup, so the platform list is the whole matrix.
     assert "include" not in job["strategy"]["matrix"]
     for platform in job["strategy"]["matrix"]["platform"]:
         assert f'"{platform}":' in job["runs-on"]

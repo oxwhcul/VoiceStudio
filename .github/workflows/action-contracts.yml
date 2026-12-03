@@ -11,8 +11,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: action-contracts-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name == 'pull_request' && 'pr' || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: action-contracts-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name == 'pull_request' && 'pr' || (github.event_name == 'push' && github.ref == 'refs/heads/dev' && 'dev') || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' && github.ref == 'refs/heads/dev' }}
 
 jobs:
   contracts:

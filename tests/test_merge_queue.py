@@ -38,4 +38,4 @@ def test_ci_gives_a_merge_group_its_own_unsuperseded_run():
     concurrency = _workflow("ci.yml")["concurrency"]
     # A merge group has no PR number: it keys on its own commit and is never cancelled.
     assert concurrency["group"].endswith("github.sha }}")
-    assert concurrency["cancel-in-progress"] == "${{ github.event_name == 'pull_request' }}"
+    assert concurrency["cancel-in-progress"] == "${{ github.event_name == 'pull_request' || github.event_name == 'push' && github.ref == 'refs/heads/dev' }}"
