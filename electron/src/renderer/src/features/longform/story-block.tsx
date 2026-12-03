@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { memo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   AnnoyedIcon,
@@ -68,6 +68,8 @@ export function StoryBlock({
   canPreview,
   showSpeaker = true,
   start,
+  active = false,
+  changed = false,
   previewing,
   previewUrl,
   inputRef,
@@ -92,6 +94,10 @@ export function StoryBlock({
   showSpeaker?: boolean;
   /** Estimated start time, shown in the gutter like a timeline position. */
   start?: string;
+  /** The line the render player is speaking now. */
+  active?: boolean;
+  /** The line sounds different from the last render (edited, re-cast or added since). */
+  changed?: boolean;
   previewing: boolean;
   previewUrl: string | null;
   inputRef: (node: HTMLTextAreaElement | null) => void;
@@ -281,13 +287,16 @@ export function StoryBlock({
     <div
       data-slot="story-block"
       data-kind={heading ? 'heading' : 'line'}
+      data-line-id={line.id}
+      data-active={active || undefined}
       className={cn(
-        'group/block relative rounded-lg border border-transparent transition-colors focus-within:border-border/60 focus-within:bg-muted/15 hover:border-border/60 hover:bg-muted/15',
+        'group/block relative rounded-lg border border-transparent transition-colors [contain-intrinsic-size:auto_2.5rem] [content-visibility:auto] focus-within:border-border/60 focus-within:bg-muted/15 hover:border-border/60 hover:bg-muted/15',
         heading
           ? 'px-3 py-1.5'
           : 'grid grid-cols-1 gap-x-3 ps-1 pe-3 py-1 sm:grid-cols-[10rem_minmax(0,1fr)]',
         heading && index > 0 && 'mt-4',
         !heading && showSpeaker && index > 0 && 'mt-1.5',
+        active && 'border-primary/40 bg-primary/8',
       )}
     >
       {!heading && (
@@ -300,6 +309,15 @@ export function StoryBlock({
       )}
       {!heading && (
         <div className="flex min-w-0 items-start gap-2 pt-px">
+          {changed && (
+            <span
+              role="img"
+              data-slot="line-changed"
+              aria-label={t('stories.lineChanged')}
+              title={t('stories.lineChanged')}
+              className="absolute start-2 top-[0.7rem] size-1.5 rounded-full bg-amber-500"
+            />
+          )}
           <span
             data-slot="line-start"
             title={t('stories.lineStart')}
@@ -345,10 +363,14 @@ export function StoryBlock({
           </div>
         )}
       </div>
+      {/* Inside the row, which skips layout while off-screen (and so clips
+          anything outside it). Shown on hover and when focus moves into it
+          (Tab from the text), not while typing: it sits over the end of the
+          first line. */}
       <div
         role="toolbar"
         aria-label={t('stories.lineActions')}
-        className="absolute -top-3 end-2 z-10 flex items-center gap-0.5 rounded-lg border border-border/60 bg-background/95 p-0.5 opacity-0 shadow-sm transition-opacity group-focus-within/block:opacity-100 group-hover/block:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100"
+        className="absolute top-0.5 end-2 z-10 flex items-center gap-0.5 rounded-lg border border-border/60 bg-background/95 p-0.5 opacity-0 shadow-sm transition-opacity group-hover/block:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100"
       >
         {!heading && (
           <>
@@ -397,3 +419,21 @@ export function StoryBlock({
     </div>
   );
 }
+
+type StoryBlockProps = Parameters<typeof StoryBlock>[0];
+
+/**
+ * Whether a row would render the same: its data props match, and of the draft
+ * only the cast and book speed (all a row reads) are unchanged. Handlers are
+ * ignored; StoryEditor's read the current draft, so an older one is safe.
+ */
+export function sameStoryBlock(a: StoryBlockProps, b: StoryBlockProps) {
+  for (const key of Object.keys(b) as (keyof StoryBlockProps)[]) {
+    if (key === 'draft' || typeof b[key] === 'function') continue;
+    if (a[key] !== b[key]) return false;
+  }
+  return a.draft.cast === b.draft.cast && a.draft.globalSpeed === b.draft.globalSpeed;
+}
+
+/** A StoryBlock that re-renders only when what it shows changes. */
+export const MemoStoryBlock = memo(StoryBlock, sameStoryBlock);

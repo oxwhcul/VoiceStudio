@@ -2,7 +2,7 @@ import { StoryStems } from './story-stems';
 import { previewStoryLine } from './story-preview';
 import { storyVoicesReady } from './story-inputs';
 import { DEFAULT_SPLIT_MODE, splitStoryText, type SplitMode } from '@shared/utils/splitStoryText';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { buildAutoCast } from '@shared/utils/autoCast';
 import { SAMPLE_STORY_CAST, SAMPLE_STORY_LINES, SAMPLE_STORY_NAME } from '@shared/data/sampleStory';
 import { useTranslation } from 'react-i18next';
@@ -18,14 +18,22 @@ import {
 } from 'lucide-react';
 import { mergePronounCast, pronounCast } from './cast-cleanup';
 import { IconAction, InfoTip } from './story-chips';
-import { StoryBlock } from './story-block';
+import {
+  clipAt,
+  formatLineTime,
+  linesChangedSinceRender,
+  STORY_PLAYBACK,
+} from './story-timeline-model';
+import { trackOf, useStoryTimeline } from './story-timeline';
+import { StoryInspector } from './story-inspector';
+import { usePlaybackValue } from '@/lib/audio/playback-clock';
+import { MemoStoryBlock } from './story-block';
 import { Button } from '@/components/ui/button';
 import { SplitPresetPicker } from './split-preset-picker';
 import { PipelineFailure } from '@/components/pipeline-failure';
 import { describeError } from '@/lib/api/client';
 import { reorder } from '@shared/utils/storyReorder';
 import { isChapterLine } from '@shared/utils/storyExport';
-import { scriptStats } from '@shared/utils/audiobookScript';
 import { canMergeStoryLines, mergeStoryLineWithNext } from './story-merge';
 import type { Draft } from './longform-session';
 interface Props {
@@ -75,33 +83,6 @@ export function speakerChangeFlags(lines: Draft['lines']) {
   });
 }
 
-/**
- * Estimated start time of every line in seconds, from its spoken words at the
- * audiobook reading rate and its effective speed. Chapter headings take no
- * time. It is the same estimate as the runtime under the script, laid out per
- * line, so the gutter reads like a timeline before anything is rendered.
- */
-export function lineStartTimes(lines: Draft['lines'], globalSpeed: number) {
-  let at = 0;
-  return lines.map((line) => {
-    const start = at;
-    if (!isChapterLine(line.text)) {
-      const speed = (line.speed && line.speed > 0 ? line.speed : globalSpeed) || 1;
-      at += scriptStats(line.text).runtimeSec / speed;
-    }
-    return start;
-  });
-}
-
-/** `M:SS`, or `H:MM:SS` from an hour on. */
-export function formatTimecode(seconds: number) {
-  const total = Math.max(0, Math.round(seconds));
-  const h = Math.floor(total / 3600);
-  const m = Math.floor((total % 3600) / 60);
-  const s = String(total % 60).padStart(2, '0');
-  return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`;
-}
-
 export function StoryEditor({
   draft,
   profiles,
@@ -113,6 +94,14 @@ export function StoryEditor({
   const { t } = useTranslation();
   const controller = useRef<AbortController | null>(null);
   const lineInputs = useRef(new Map<string, HTMLTextAreaElement>());
+  // Line rows skip re-rendering when their own props are unchanged (a
+  // keystroke in one line must not re-render 400 others), so their handlers
+  // can be from an older render: they read the draft from here, never from
+  // the render that created them.
+  const latest = useRef(draft);
+  useLayoutEffect(() => {
+    latest.current = draft;
+  });
   const [preview, setPreview] = useState<{ id: string; url: string } | null>(null);
   const [previewing, setPreviewing] = useState<string | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
@@ -142,7 +131,7 @@ export function StoryEditor({
     setPreviewError(null);
     onBusy?.(true);
     try {
-      const blob = await previewStoryLine(draft, line, current.signal, profiles);
+      const blob = await previewStoryLine(latest.current, line, current.signal, profiles);
       if (!current.signal.aborted) setPreview({ id: line.id, url: URL.createObjectURL(blob) });
     } catch (cause) {
       if (!current.signal.aborted) setPreviewError(describeError(cause));
@@ -191,7 +180,7 @@ export function StoryEditor({
   };
   const update = (id: string, patch: Partial<Draft['lines'][number]>) =>
     onChange({
-      lines: draft.lines.map((line) => (line.id === id ? { ...line, ...patch } : line)),
+      lines: latest.current.lines.map((line) => (line.id === id ? { ...line, ...patch } : line)),
     });
   const insertIntoLine = (line: Draft['lines'][number], token: string) => {
     const input = lineInputs.current.get(line.id);
@@ -223,7 +212,22 @@ export function StoryEditor({
   };
   const speakerChanges = speakerChangeFlags(draft.lines);
   const pronouns = pronounCast(draft.cast);
-  const starts = lineStartTimes(draft.lines, draft.globalSpeed);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const selected = draft.lines.find((line) => line.id === selectedId) ?? null;
+  const timeline = useStoryTimeline(draft);
+  const changedLines = useMemo(
+    () =>
+      draft.output
+        ? linesChangedSinceRender(draft.lines, draft.globalSpeed, draft.outputScript)
+        : new Set<string>(),
+    [draft.output, draft.lines, draft.globalSpeed, draft.outputScript],
+  );
+  const activeId = usePlaybackValue(STORY_PLAYBACK, (clock) =>
+    // Only a measured timeline says which line the audio is on.
+    draft.output && timeline.measured && clock.time > 0
+      ? (clipAt(timeline.clips, clock.time)?.id ?? null)
+      : null,
+  );
   const add = (text = '') =>
     onChange({
       lines: [...draft.lines, { id: crypto.randomUUID(), text, profileId: null }],
@@ -371,69 +375,116 @@ export function StoryEditor({
       )}
 
       {draft.lines.length > 0 && (
-        <div data-slot="story-script" className="space-y-px">
-          {draft.lines.map((line, index) => (
-            <StoryBlock
-              key={line.id}
-              line={line}
-              index={index}
-              count={draft.lines.length}
-              canMerge={canMergeStoryLines(line, draft.lines[index + 1]) && !previewing}
-              showSpeaker={speakerChanges[index]}
-              start={formatTimecode(starts[index])}
+        <div className="xl:grid xl:grid-cols-[minmax(0,1fr)_17rem] xl:items-start xl:gap-6">
+          <div className="min-w-0 space-y-4">
+            <div
+              data-slot="story-script"
+              className="space-y-px"
+              onFocus={(event) => {
+                const id = (event.target as HTMLElement)
+                  .closest<HTMLElement>('[data-line-id]')
+                  ?.getAttribute('data-line-id');
+                if (id) setSelectedId(id);
+              }}
+            >
+              {draft.lines.map((line, index) => (
+                <MemoStoryBlock
+                  key={line.id}
+                  line={line}
+                  index={index}
+                  count={draft.lines.length}
+                  canMerge={canMergeStoryLines(line, draft.lines[index + 1]) && !previewing}
+                  showSpeaker={speakerChanges[index]}
+                  start={formatLineTime(timeline.starts[index])}
+                  active={activeId === line.id}
+                  changed={changedLines.has(line.id)}
+                  draft={draft}
+                  profiles={profiles}
+                  disabled={disabled}
+                  canPreview={
+                    canSynthesize && storyVoicesReady({ ...draft, lines: [line] }, profiles)
+                  }
+                  previewing={previewing === line.id}
+                  previewUrl={preview?.id === line.id ? preview.url : null}
+                  inputRef={(node) => {
+                    if (node) lineInputs.current.set(line.id, node);
+                    else lineInputs.current.delete(line.id);
+                  }}
+                  onUpdate={(patch) => update(line.id, patch)}
+                  onPreview={() => void audition(line)}
+                  onStopPreview={() => controller.current?.abort()}
+                  onInsert={(token) => insertIntoLine(line, token)}
+                  onInlineVoice={(profileId) => setInlineVoice(line, profileId)}
+                  onMove={(direction) =>
+                    onChange({
+                      lines:
+                        direction < 0
+                          ? reorder(
+                              latest.current.lines,
+                              line.id,
+                              latest.current.lines[index - 1].id,
+                            )
+                          : reorder(
+                              latest.current.lines,
+                              latest.current.lines[index + 1].id,
+                              line.id,
+                            ),
+                    })
+                  }
+                  onRemove={() =>
+                    onChange({ lines: latest.current.lines.filter((l) => l.id !== line.id) })
+                  }
+                  onMerge={() => {
+                    if (disabled || controller.current) return;
+                    const lines = mergeStoryLineWithNext(latest.current.lines, line.id);
+                    if (lines) onChange({ lines });
+                  }}
+                />
+              ))}
+            </div>
+            <div className="flex items-center gap-1">
+              <Button variant="ghost" size="sm" disabled={disabled} onClick={() => add()}>
+                <PlusIcon />
+                {t('stories.addLine')}
+              </Button>
+              <IconAction
+                size="icon-sm"
+                label={t('stories.addChapter')}
+                icon={BookmarkPlusIcon}
+                disabled={disabled}
+                onClick={() =>
+                  add(
+                    '# ' +
+                      t('stories.chapterN', {
+                        n: draft.lines.filter((line) => line.text.startsWith('# ')).length + 1,
+                      }),
+                  )
+                }
+              />
+            </div>
+          </div>
+          <aside
+            aria-label={t('stories.inspector')}
+            className="sticky top-4 hidden max-h-[calc(100vh-7rem)] overflow-y-auto rounded-xl border border-border/60 bg-card/60 p-3 xl:block"
+          >
+            <StoryInspector
               draft={draft}
               profiles={profiles}
+              line={selected}
+              clips={timeline.clips}
               disabled={disabled}
-              canPreview={canSynthesize && storyVoicesReady({ ...draft, lines: [line] }, profiles)}
-              previewing={previewing === line.id}
-              previewUrl={preview?.id === line.id ? preview.url : null}
-              inputRef={(node) => {
-                if (node) lineInputs.current.set(line.id, node);
-                else lineInputs.current.delete(line.id);
-              }}
-              onUpdate={(patch) => update(line.id, patch)}
-              onPreview={() => void audition(line)}
-              onStopPreview={() => controller.current?.abort()}
-              onInsert={(token) => insertIntoLine(line, token)}
-              onInlineVoice={(profileId) => setInlineVoice(line, profileId)}
-              onMove={(direction) =>
-                onChange({
-                  lines:
-                    direction < 0
-                      ? reorder(draft.lines, line.id, draft.lines[index - 1].id)
-                      : reorder(draft.lines, draft.lines[index + 1].id, line.id),
-                })
+              canPreview={
+                Boolean(selected) &&
+                canSynthesize &&
+                storyVoicesReady({ ...draft, lines: selected ? [selected] : [] }, profiles)
               }
-              onRemove={() => onChange({ lines: draft.lines.filter((l) => l.id !== line.id) })}
-              onMerge={() => {
-                if (disabled || controller.current) return;
-                const lines = mergeStoryLineWithNext(draft.lines, line.id);
-                if (lines) onChange({ lines });
-              }}
+              previewing={Boolean(selected) && previewing === selected?.id}
+              trackOf={(character) => trackOf(draft.cast, character)}
+              onUpdate={(patch) => selected && update(selected.id, patch)}
+              onPreview={() => selected && void audition(selected)}
+              onStopPreview={() => controller.current?.abort()}
             />
-          ))}
-        </div>
-      )}
-      {draft.lines.length > 0 && (
-        <div className="flex items-center gap-1">
-          <Button variant="ghost" size="sm" disabled={disabled} onClick={() => add()}>
-            <PlusIcon />
-            {t('stories.addLine')}
-          </Button>
-          <IconAction
-            size="icon-sm"
-            label={t('stories.addChapter')}
-            icon={BookmarkPlusIcon}
-            disabled={disabled}
-            onClick={() =>
-              add(
-                '# ' +
-                  t('stories.chapterN', {
-                    n: draft.lines.filter((line) => line.text.startsWith('# ')).length + 1,
-                  }),
-              )
-            }
-          />
+          </aside>
         </div>
       )}
       <StoryStems

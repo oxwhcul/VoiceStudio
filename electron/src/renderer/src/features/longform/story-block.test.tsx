@@ -8,7 +8,9 @@ vi.mock('./story-preview', () => ({ previewStoryLine: vi.fn() }));
 vi.mock('./story-stems', () => ({ StoryStems: () => null }));
 vi.mock('@/components/pipeline-failure', () => ({ PipelineFailure: () => null }));
 
-import { formatTimecode, lineStartTimes, speakerChangeFlags, StoryEditor } from './story-editor';
+import { sameStoryBlock } from './story-block';
+import { storyTimingKey } from './story-timeline-model';
+import { speakerChangeFlags, StoryEditor } from './story-editor';
 import { castColor } from './cast-color';
 import { blankLongformDraft, type Draft } from './longform-session';
 
@@ -185,7 +187,10 @@ it('keeps line actions in a labelled toolbar that appears on hover and keyboard 
   expect(toolbars).toHaveLength(2);
   const classes = toolbars[1].className.split(' ');
   expect(classes).toContain('group-hover/block:opacity-100');
-  expect(classes).toContain('group-focus-within/block:opacity-100');
+  // Keyboard focus inside the toolbar shows it; typing in the line does not,
+  // so it never covers the text being written.
+  expect(classes).toContain('focus-within:opacity-100');
+  expect(classes).not.toContain('group-focus-within/block:opacity-100');
   for (const key of ['preview', 'insertPause', 'moveUp', 'moveDown', 'removeLine'])
     within(toolbars[1]).getByRole('button', { name: i18n.t(`stories.${key}`) });
   expect(
@@ -196,23 +201,6 @@ it('keeps line actions in a labelled toolbar that appears on hover and keyboard 
     'b',
     'a',
   ]);
-});
-
-it('estimates each line start from its words and speed, skipping chapter headings', () => {
-  const words = (n: number) => Array.from({ length: n }, () => 'word').join(' ');
-  const lines: Draft['lines'] = [
-    { id: 'h', text: '# One', profileId: null },
-    { id: 'a', text: words(150), profileId: null },
-    { id: 'b', text: words(150), profileId: null, speed: 2 },
-    { id: 'c', text: 'Last.', profileId: null },
-  ];
-  const [h, a, b, c] = lineStartTimes(lines, 1);
-  expect([h, a]).toEqual([0, 0]);
-  expect(b).toBeGreaterThan(0);
-  // The same words at double speed take half as long.
-  expect(c - b).toBeCloseTo(b / 2);
-  expect(formatTimecode(65)).toBe('1:05');
-  expect(formatTimecode(3725)).toBe('1:02:05');
 });
 
 it('keeps the narrator neutral so colours mark the characters', () => {
@@ -260,6 +248,87 @@ it('offers to fold pronoun cast members left by older auto-casts into real speak
   });
 });
 
+it('re-renders only the edited row, and an unrendered row still edits the current draft', () => {
+  const lines = [
+    { id: 'a', text: 'First.', profileId: null },
+    { id: 'b', text: 'Second.', profileId: null },
+  ];
+  let draft = draftWith(lines);
+  const onChange = vi.fn((patch: Partial<Draft>) => {
+    draft = { ...draft, ...patch };
+  });
+  const view = render(
+    <StoryEditor draft={draft} profiles={profiles} disabled={false} onChange={onChange} />,
+  );
+  const second = () =>
+    screen.getAllByRole('textbox', { name: i18n.t('stories.linePlaceholder') })[1];
+  fireEvent.change(screen.getAllByRole('textbox', { name: i18n.t('stories.linePlaceholder') })[0], {
+    target: { value: 'First, edited.' },
+  });
+  view.rerender(
+    <StoryEditor draft={draft} profiles={profiles} disabled={false} onChange={onChange} />,
+  );
+  // Row b kept its handlers from the first render; they must not undo row a's edit.
+  fireEvent.change(second(), { target: { value: 'Second, edited.' } });
+  expect(onChange).toHaveBeenLastCalledWith({
+    lines: [
+      { id: 'a', text: 'First, edited.', profileId: null },
+      { id: 'b', text: 'Second, edited.', profileId: null },
+    ],
+  });
+});
+
+it('shows the focused line in the inspector and edits it there', () => {
+  const draft = draftWith(
+    [
+      { id: 'a', text: 'Hello there.', profileId: null, character: 'jan' },
+      { id: 'b', text: 'Hi.', profileId: null },
+    ],
+    [{ id: 'jan', name: 'Jan', profileId: null }],
+  );
+  const onChange = vi.fn();
+  render(<StoryEditor draft={draft} profiles={profiles} disabled={false} onChange={onChange} />);
+  const inspector = screen.getByRole('complementary', { name: i18n.t('stories.inspector') });
+  within(inspector).getByText(i18n.t('stories.inspectorEmpty'));
+  fireEvent.focus(screen.getAllByRole('textbox', { name: i18n.t('stories.linePlaceholder') })[1]);
+  within(inspector).getByText(i18n.t('stories.lineOf', { index: 2, count: 2 }));
+  const speakers = within(inspector).getByRole('group', { name: i18n.t('stories.speaker') });
+  fireEvent.click(within(speakers).getByRole('button', { name: 'Jan' }));
+  expect(onChange).toHaveBeenCalledWith({
+    lines: [draft.lines[0], { ...draft.lines[1], character: 'jan' }],
+  });
+});
+
+it('treats a row as unchanged unless its own data, the cast or book speed changes', () => {
+  const draft = draftWith([{ id: 'a', text: 'Hi.', profileId: null }]);
+  const props = {
+    line: draft.lines[0],
+    index: 0,
+    count: 1,
+    draft,
+    profiles,
+    disabled: false,
+    canMerge: false,
+    canPreview: true,
+    previewing: false,
+    previewUrl: null,
+    inputRef: () => {},
+    onUpdate: () => {},
+    onPreview: () => {},
+    onStopPreview: () => {},
+    onInsert: () => {},
+    onInlineVoice: () => {},
+    onMove: () => {},
+    onRemove: () => {},
+    onMerge: () => {},
+  };
+  const other = { ...draft, lines: [...draft.lines, { id: 'b', text: 'x', profileId: null }] };
+  expect(sameStoryBlock(props, { ...props, draft: other, onUpdate: () => {} })).toBe(true);
+  expect(sameStoryBlock(props, { ...props, line: { ...props.line, text: 'Hey.' } })).toBe(false);
+  expect(sameStoryBlock(props, { ...props, draft: { ...draft, globalSpeed: 1.2 } })).toBe(false);
+  expect(sameStoryBlock(props, { ...props, draft: { ...draft, cast: [] } })).toBe(false);
+});
+
 it('keeps the speed popup open while a first speed is set', () => {
   function Harness() {
     const [draft, setDraft] = useState(() =>
@@ -297,4 +366,37 @@ it('treats consecutive legacy lines without a speaker as one speaker', () => {
       { id: 'c', text: 'Three.', profileId: null },
     ]),
   ).toEqual([true, false, false]);
+});
+
+it('keeps the unassigned choice in the inspector when the cast has a Narrator', () => {
+  const draft = draftWith(
+    [{ id: 'a', text: 'Hello.', profileId: null, character: 'narrator' }],
+    [{ id: 'narrator', name: 'Narrator', profileId: 'p1' }],
+  );
+  const onChange = vi.fn();
+  render(<StoryEditor draft={draft} profiles={profiles} disabled={false} onChange={onChange} />);
+  fireEvent.focus(screen.getByRole('textbox', { name: i18n.t('stories.linePlaceholder') }));
+  const inspector = screen.getByRole('complementary', { name: i18n.t('stories.inspector') });
+  const speakers = within(inspector).getByRole('group', { name: i18n.t('stories.speaker') });
+  fireEvent.click(within(speakers).getByRole('button', { name: i18n.t('stories.defaultVoice') }));
+  expect(onChange).toHaveBeenCalledWith({ lines: [{ ...draft.lines[0], character: undefined }] });
+});
+
+it('marks lines that sound different from the last render', () => {
+  const lines = [
+    { id: 'a', text: 'Hello.', profileId: null },
+    { id: 'b', text: 'Hi.', profileId: null },
+  ];
+  const draft = {
+    ...draftWith([lines[0], { ...lines[1], text: 'Hi there.' }]),
+    output: 'story.m4b',
+    outputScript: storyTimingKey(lines, 1),
+  };
+  const { container } = render(
+    <StoryEditor draft={draft} profiles={profiles} disabled={false} onChange={vi.fn()} />,
+  );
+  const marks = container.querySelectorAll('[data-slot="line-changed"]');
+  expect(marks).toHaveLength(1);
+  expect(marks[0].closest('[data-line-id]')?.getAttribute('data-line-id')).toBe('b');
+  expect(marks[0].getAttribute('aria-label')).toBe(i18n.t('stories.lineChanged'));
 });

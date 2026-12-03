@@ -1,0 +1,212 @@
+import { scriptStats } from '@shared/utils/audiobookScript';
+import { pauseMilliseconds } from '@shared/utils/longformParser';
+import { isChapterLine } from '@shared/utils/storyExport';
+import type { AudiobookRenderChapter, Draft } from './longform-session';
+
+type Line = Draft['lines'][number];
+
+/** The playback source the Stories render player publishes its clock on. */
+export const STORY_PLAYBACK = 'longform-stories';
+
+export interface TimelineClip {
+  id: string;
+  character?: string;
+  start: number;
+  end: number;
+}
+
+export interface StoryTimeline {
+  clips: TimelineClip[];
+  /** Start of every line (headings included), indexed like `lines`. */
+  starts: number[];
+  total: number;
+  /** Positions come from a finished render's real durations, not only word estimates. */
+  measured: boolean;
+}
+
+/**
+ * Seconds of one line: its words at the audiobook reading rate and effective
+ * speed, plus the silence of its `[pause …]` markers (which speed leaves alone,
+ * and which a render keeps even in a line with nothing to say).
+ */
+export function estimateLineSeconds(line: Line, globalSpeed: number) {
+  if (isChapterLine(line.text)) return 0;
+  const speed = (line.speed && line.speed > 0 ? line.speed : globalSpeed) || 1;
+  return scriptStats(line.text).runtimeSec / speed + pauseMilliseconds(line.text) / 1000;
+}
+
+/** A short fingerprint of what a line renders as: its text, speaker and speed. */
+function lineKey(line: Line) {
+  let hash = 0x811c9dc5;
+  for (const value of [line.id, line.text, line.character ?? '', String(line.speed ?? '')]) {
+    for (let i = 0; i < value.length; i++) hash = Math.imul(hash ^ value.charCodeAt(i), 0x01000193);
+    hash = Math.imul(hash ^ 0x1f, 0x01000193);
+  }
+  return (hash >>> 0).toString(36);
+}
+
+const KEY_PREFIX = 'story-timing:v1:';
+
+/**
+ * A fingerprint of everything that sets the timing: book speed, then each
+ * line's key in order. Saved with a render, so the timeline only maps the
+ * render's real durations onto the script it was made from, and the editor
+ * can tell which lines changed since.
+ */
+export function storyTimingKey(lines: Line[], globalSpeed: number) {
+  return KEY_PREFIX + globalSpeed + ':' + lines.map(lineKey).join(',');
+}
+
+/**
+ * Ids of lines that would sound different from the render saved with
+ * `renderKey`: edited, re-cast, re-timed or added since. Every line counts as
+ * changed after a book speed change. Empty when there is no key to compare
+ * (no render, or one saved before keys existed).
+ */
+export function linesChangedSinceRender(lines: Line[], globalSpeed: number, renderKey: string) {
+  const changed = new Set<string>();
+  if (!renderKey.startsWith(KEY_PREFIX)) return changed;
+  const [speed, keys = ''] = renderKey.slice(KEY_PREFIX.length).split(':');
+  const rendered = new Set(keys ? keys.split(',') : []);
+  const sameSpeed = speed === String(globalSpeed);
+  for (const line of lines) {
+    if (isChapterLine(line.text)) continue;
+    if (!sameSpeed || !rendered.has(lineKey(line))) changed.add(line.id);
+  }
+  return changed;
+}
+
+function chapterSeconds(chapter: AudiobookRenderChapter) {
+  if (Number.isFinite(chapter.duration_ms) && Number(chapter.duration_ms) > 0)
+    return Number(chapter.duration_ms) / 1000;
+  if (Number.isFinite(chapter.duration_s) && Number(chapter.duration_s) > 0)
+    return Number(chapter.duration_s);
+  return 0;
+}
+
+/**
+ * Lay the script out in time. Every line gets an estimated length; when a
+ * render is available its real durations rescale the estimates so the clips
+ * and timecodes line up with the audio:
+ *
+ * - per chapter, when the render reports one duration per spoken chapter (a
+ *   render splits at `# ` headings and skips chapters with nothing to say, as
+ *   storyToSpans does);
+ * - otherwise across the whole story, when the audio's total length is known.
+ *
+ * Without a render the layout is the word-rate estimate.
+ */
+export function storyTimeline(
+  lines: Line[],
+  globalSpeed: number,
+  render?: {
+    chapters?: AudiobookRenderChapter[];
+    duration?: number;
+    /** Chapters the render skipped after failing. */
+    failed?: number;
+    /** storyTimingKey of the script the render was made from ('' when unknown). */
+    script?: string;
+  },
+): StoryTimeline {
+  const estimates = lines.map((line) => estimateLineSeconds(line, globalSpeed));
+  // Spoken chapters: runs of lines between headings that contain speech.
+  const groups: number[][] = [];
+  let current: number[] = [];
+  lines.forEach((line, index) => {
+    if (isChapterLine(line.text)) {
+      if (current.some((i) => estimates[i] > 0)) groups.push(current);
+      current = [];
+    } else current.push(index);
+  });
+  if (current.some((i) => estimates[i] > 0)) groups.push(current);
+
+  const scale = Array.from({ length: lines.length }, () => 1);
+  let measured = false;
+  // A render of an older version of the script can't place today's lines.
+  const sameScript = !render?.script || render.script === storyTimingKey(lines, globalSpeed);
+  const chapters = sameScript ? (render?.chapters ?? []) : [];
+  // A failed chapter is missing from the audio: its lines take no time.
+  const failed = chapters.map((chapter) => chapter.status === 'failed');
+  const rendered = chapters.map(chapterSeconds);
+  if (
+    rendered.length === groups.length &&
+    groups.length > 0 &&
+    rendered.every((s, g) => s > 0 || failed[g])
+  ) {
+    groups.forEach((group, g) => {
+      const estimated = group.reduce((sum, i) => sum + estimates[i], 0);
+      for (const i of group) scale[i] = failed[g] ? 0 : estimated > 0 ? rendered[g] / estimated : 1;
+    });
+    measured = true;
+  } else if (sameScript && !render?.failed && render?.duration && render.duration > 0) {
+    const estimated = estimates.reduce((sum, s) => sum + s, 0);
+    if (estimated > 0) scale.fill(render.duration / estimated);
+    measured = estimated > 0;
+  }
+
+  const starts: number[] = [];
+  const clips: TimelineClip[] = [];
+  let at = 0;
+  lines.forEach((line, index) => {
+    starts.push(at);
+    const length = estimates[index] * scale[index];
+    if (length > 0)
+      clips.push({ id: line.id, character: line.character, start: at, end: at + length });
+    at += length;
+  });
+  return { clips, starts, total: at, measured };
+}
+
+/** A render's loudness outline from /audio-peaks: `peaks` (0-100) evenly spread over `duration`. */
+export interface RenderPeaks {
+  duration: number;
+  peaks: number[];
+}
+
+/** Peaks per second requested for a render: enough detail at the deepest zoom. */
+export function peakBuckets(seconds: number) {
+  return Math.max(200, Math.min(20000, Math.round(seconds * 20)));
+}
+
+/**
+ * The outline of `[start, end)` of the render in `bins` columns, each the
+ * loudest peak it covers, for drawing a clip's waveform.
+ */
+export function clipOutline(render: RenderPeaks, start: number, end: number, bins: number) {
+  const { peaks, duration } = render;
+  if (!peaks.length || duration <= 0 || end <= start || bins < 1) return [];
+  const perSecond = peaks.length / duration;
+  const from = Math.max(0, Math.floor(start * perSecond));
+  const to = Math.min(peaks.length, Math.max(from + 1, Math.ceil(end * perSecond)));
+  const count = Math.max(1, Math.min(bins, to - from));
+  return Array.from({ length: count }, (_, i) => {
+    let loudest = 0;
+    const a = from + Math.floor((i * (to - from)) / count);
+    const b = from + Math.floor(((i + 1) * (to - from)) / count);
+    for (let k = a; k < Math.max(b, a + 1); k++) loudest = Math.max(loudest, peaks[k] ?? 0);
+    return loudest;
+  });
+}
+
+/** The clip playing at `time`, or null between and after clips. */
+export function clipAt(clips: TimelineClip[], time: number) {
+  let low = 0;
+  let high = clips.length - 1;
+  while (low <= high) {
+    const mid = (low + high) >> 1;
+    const clip = clips[mid];
+    if (time < clip.start) high = mid - 1;
+    else if (time >= clip.end) low = mid + 1;
+    else return clip;
+  }
+  return null;
+}
+
+/** `M:SS`, or `H:MM:SS` from an hour on. */
+export function formatLineTime(seconds: number) {
+  const total = Math.max(0, Math.round(seconds));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = String(total % 60).padStart(2, '0');
+  return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`;
+}
