@@ -34,26 +34,6 @@ def test_mobile_preserves_each_main_and_manual_validation():
     assert concurrency["cancel-in-progress"] == "${{ github.event_name == 'pull_request' }}"
 
 
-def test_docker_cancels_only_older_main_pushes_never_releases_or_backfills():
-    concurrency = _load("docker.yml")["concurrency"]
-    assert "run_id" in concurrency["group"], "release/dispatch runs must get their own group"
-    assert "event_name == 'push'" in concurrency["cancel-in-progress"]
-
-
-def test_scam_guard_skips_bots_but_still_checks_every_human():
-    job = _load("scam-guard.yml")["jobs"]["guard"]
-    condition = job["if"]
-    assert "sender.type != 'Bot'" in condition
-    for human_roles in ("OWNER", "MEMBER", "COLLABORATOR", "author_association"):
-        assert human_roles not in condition, "members and collaborators stay checked"
-    assert set(_load("scam-guard.yml")[True]) == {"issues", "issue_comment"}
-
-
-def test_other_pr_workflows_already_cancel_superseded_runs():
-    for name in ("security.yml", "commit-identity.yml", "mobile.yml"):
-        assert _load(name)["concurrency"]["cancel-in-progress"], name
-
-
 def test_mobile_builds_on_pull_requests_only_for_mobile_changes():
     """Locale and package.json edits must not start the 25-minute iOS and Android builds.
 

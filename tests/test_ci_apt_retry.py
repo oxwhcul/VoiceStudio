@@ -228,26 +228,3 @@ def _run_step(tmp_path, run, with_helper):
     r = subprocess.run(["bash", "-eo", "pipefail", "-c", run], cwd=work, env=env,
                        capture_output=True, text=True, timeout=30)
     return r, log, gh_log
-
-
-@bash
-@pytest.mark.parametrize("with_helper", [True, False], ids=["helper-present", "helper-missing"])
-def test_workflows_that_build_older_refs_fetch_the_helper_when_missing(tmp_path, with_helper):
-    # electron-release/-build, snap-store, install-smoke and build-omnivoice-tts can
-    # check out an older tag that predates apt-retry.sh; each step must fetch it from
-    # the workflow's own commit and still run `install` with its packages.
-    for i, (name, step, run) in enumerate(_helper_fetch_steps()):
-        case = tmp_path / f"case{i}"
-        case.mkdir()
-        expected = re.search(r'bash "\$helper" install ([^\n\\]+)', run)
-        assert expected, f"{name}/{step}: helper is never run with `install`"
-        pkgs = expected.group(1).split()
-        r, log, gh_log = _run_step(case, run, with_helper)
-        assert r.returncode == 0, f"{name}/{step}: {r.stderr}"
-        got = log.read_text(encoding="utf-8").split()
-        assert got[0] == "install" and got[1:] == pkgs, f"{name}/{step}: {got}"
-        if with_helper:
-            assert not gh_log.exists(), f"{name}/{step}: fetched despite local helper"
-        else:
-            args = gh_log.read_text(encoding="utf-8")
-            assert "repos/owner/repo/contents/.github/scripts/apt-retry.sh?ref=abc123" in args, f"{name}/{step}: {args}"

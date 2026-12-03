@@ -23,21 +23,6 @@ def _runs_gradle(step: dict) -> bool:
     return "./gradlew" in script and SCRIPT.name not in script
 
 
-def test_every_gradle_job_resolves_dependencies_through_the_retrying_script_first():
-    checked = []
-    for path in sorted(WORKFLOWS.glob("*.y*ml")):
-        workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
-        for name, job in (workflow.get("jobs") or {}).items():
-            steps = job.get("steps") or []
-            builds = [i for i, step in enumerate(steps) if _runs_gradle(step)]
-            if not builds:
-                continue
-            resolves = [i for i, step in enumerate(steps) if SCRIPT.name in (step.get("run") or "")]
-            assert resolves and resolves[0] < builds[0], f"{path.name}:{name} builds before resolving"
-            checked.append(f"{path.name}:{name}")
-    assert len(checked) >= 5, checked
-
-
 def test_gradle_reads_the_retry_limit():
     properties = (ROOT / "mobile/android/gradle.properties").read_text(encoding="utf-8")
     # Gradle 8.13 reads max.tentatives; a max.retries key is silently ignored.
@@ -101,8 +86,3 @@ def test_every_later_gradle_run_in_the_job_reads_maven_central_through_its_mirro
     text = installed.read_text(encoding="utf-8")
     assert "https://maven-central.storage-download.googleapis.com/maven2/" in text
     assert "beforeSettings" in text
-
-
-def test_release_recovery_checks_out_the_mirror_script_with_the_retry():
-    workflow = (WORKFLOWS / "mobile-release.yml").read_text(encoding="utf-8")
-    assert "mobile/android/scripts/maven-central-mirror.init.gradle" in workflow

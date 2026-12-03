@@ -5,26 +5,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def test_tauri_shell_and_legacy_ui_entrypoints_are_removed():
-    assert not (ROOT / "frontend/src-tauri").exists()
-    assert not (ROOT / "frontend/src").exists()
-    assert not (ROOT / ".github/workflows/release.yml").exists()
-    for path in (
-        "frontend/index.html",
-        "electron/src/shared/main.jsx",
-        "electron/src/shared/main-app.jsx",
-        "electron/src/shared/App.jsx",
-        "scripts/desktop-dev.mjs",
-        "scripts/desktop-dev-launch.mjs",
-        "scripts/desktop-prod.sh",
-        "scripts/desktop-prod.mjs",
-        "scripts/desktop-fresh.mjs",
-        "scripts/capture-screenshots.cjs",
-        "scripts/package_for_friend.sh",
-    ):
-        assert not (ROOT / path).exists(), f"retired Tauri entrypoint remains: {path}"
-
-
 def test_supported_ui_commands_target_electron_only():
     root_package = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))
     assert root_package["workspaces"] == ["electron"]

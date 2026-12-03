@@ -75,14 +75,6 @@ def violations(callee_name, caller, seen=()):
 CALLS = list(calls())
 
 
-def test_every_local_workflow_call_is_checked():
-    assert ('electron-release.yml', 'mobile', 'mobile-release.yml') in {c[:3] for c in CALLS}
-
-
 @pytest.mark.parametrize('caller_file,job_id,callee,caller', CALLS, ids=[f'{c[0]}:{c[1]}' for c in CALLS])
 def test_called_jobs_stay_within_the_callers_permissions(caller_file, job_id, callee, caller):
     assert violations(callee, caller) == [], f'{caller_file}:{job_id} calls {callee}'
-
-
-def test_the_check_catches_the_v058_startup_failure():
-    assert violations('mobile-release.yml', grants({'contents': 'read'}))

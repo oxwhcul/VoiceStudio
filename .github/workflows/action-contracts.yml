@@ -4,7 +4,7 @@ on:
   pull_request:
     paths: ['.github/workflows/**', '.github/actions/**']
   push:
-    branches: [main]
+    branches: [main, dev]
     paths: ['.github/workflows/**', '.github/actions/**']
 
 permissions:
