@@ -32,7 +32,12 @@ Then select the engine via **Model Catalogue** (TTS tab → **Use**) or
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `OMNIVOICE_MOSS_TTS_MODEL` | `OpenMOSS-Team/MOSS-TTS-Nano` | HuggingFace checkpoint to load |
+| `OMNIVOICE_MOSS_TTS_MODEL` | `OpenMOSS-Team/MOSS-TTS-Nano-100M` | Checkpoint repository or local directory |
+| `OMNIVOICE_MOSS_TTS_TOKENIZER` | `OpenMOSS-Team/MOSS-Audio-Tokenizer-Nano` | Audio tokenizer repository or local directory |
+
+Both repositories run their own code, so the defaults load from fixed commits.
+Another repository also needs its commit in `OMNIVOICE_MOSS_TTS_MODEL_REVISION`
+or `OMNIVOICE_MOSS_TTS_TOKENIZER_REVISION`.
 
 The first use downloads the weights (retried once on a truncated download).
 See [downloading-models.md](../downloading-models.md).

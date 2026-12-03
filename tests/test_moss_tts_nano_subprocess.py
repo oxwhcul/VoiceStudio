@@ -73,6 +73,9 @@ def _load_sidecar(
     spec = importlib.util.spec_from_file_location("_nano_sidecar_under_test", _MAIN)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    monkeypatch.setattr(module, "_pinned_snapshot", lambda repo, revision: f"{repo}@{revision}")
+    monkeypatch.delenv("OMNIVOICE_MOSS_TTS_MODEL", raising=False)
+    monkeypatch.delenv("OMNIVOICE_MOSS_TTS_TOKENIZER", raising=False)
     return module
 
 
@@ -93,8 +96,8 @@ def test_drives_upstreams_runtime_and_downmixes_to_mono(monkeypatch):
     sidecar._handle_synthesize({"op": "synthesize", "text": "hello"}, out)
 
     init = dict(calls)["init"]
-    assert init["checkpoint_path"] == "OpenMOSS-Team/MOSS-TTS-Nano"
-    assert init["audio_tokenizer_path"] == "OpenMOSS-Team/MOSS-Audio-Tokenizer-Nano"
+    assert init["checkpoint_path"] == f"{sidecar.CHECKPOINT_REPO}@{sidecar.CHECKPOINT_REVISION}"
+    assert init["audio_tokenizer_path"] == f"{sidecar.TOKENIZER_REPO}@{sidecar.TOKENIZER_REVISION}"
     assert ("preload", {"load_model": True}) in calls
     synth = dict(calls)["synthesize"]
     assert synth["text"] == "hello"
@@ -483,3 +486,28 @@ def test_every_own_venv_engine_has_an_installer_that_sets_its_path():
         assert spec is not None, engine_id
         assert spec.env_var == module.VENV_ENV_VAR, engine_id
         assert getattr(module, class_name).id == engine_id
+
+
+def test_checkpoint_pin_matches_the_reviewed_registry(monkeypatch):
+    from services.hf_revisions import revision_for
+
+    sidecar = _load_sidecar(monkeypatch, [])
+    assert sidecar.CHECKPOINT_REVISION == revision_for(sidecar.CHECKPOINT_REPO)
+
+
+def test_upstreams_old_name_still_loads_the_pinned_commit(monkeypatch):
+    sidecar = _load_sidecar(monkeypatch, [])
+    monkeypatch.setenv("OMNIVOICE_MOSS_TTS_MODEL", "OpenMOSS-Team/MOSS-TTS-Nano")
+    assert sidecar.resolve_checkpoint().endswith(sidecar.CHECKPOINT_REVISION)
+
+
+def test_another_repository_needs_its_own_commit(monkeypatch, tmp_path):
+    sidecar = _load_sidecar(monkeypatch, [])
+    monkeypatch.setenv("OMNIVOICE_MOSS_TTS_MODEL", "someone/else")
+    monkeypatch.delenv("OMNIVOICE_MOSS_TTS_MODEL_REVISION", raising=False)
+    with pytest.raises(RuntimeError, match="OMNIVOICE_MOSS_TTS_MODEL_REVISION"):
+        sidecar.resolve_checkpoint()
+    monkeypatch.setenv("OMNIVOICE_MOSS_TTS_MODEL_REVISION", "a" * 40)
+    assert sidecar.resolve_checkpoint() == "someone/else@" + "a" * 40
+    monkeypatch.setenv("OMNIVOICE_MOSS_TTS_MODEL", str(tmp_path))
+    assert sidecar.resolve_checkpoint() == str(tmp_path)

@@ -73,7 +73,7 @@ process.stdout?.on('error', () => {});
 process.stderr?.on('error', () => {});
 
 const here = dirname(fileURLToPath(import.meta.url));
-const PRELOAD_PATH = join(here, '../preload/index.mjs');
+const PRELOAD_PATH = join(here, '../preload/index.cjs');
 const RENDERER_DIR = join(here, '../renderer');
 
 // Neutral startup surface; transparent caption controls follow the CSS title bar.
@@ -325,8 +325,7 @@ function createWindow(): BrowserWindow {
     webPreferences: {
       preload: PRELOAD_PATH,
       contextIsolation: true,
-      // ESM preload scripts (electron-vite emits .mjs) require an unsandboxed renderer.
-      sandbox: false,
+      sandbox: true,
       nodeIntegration: false,
     },
   });

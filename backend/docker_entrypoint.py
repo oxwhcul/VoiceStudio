@@ -11,6 +11,7 @@ from pathlib import Path
 from services.network_share import backend_port
 
 _PROC_ROOT = Path("/proc")
+ALLOW_UNAUTHENTICATED_ENV = "OMNIVOICE_ALLOW_UNAUTHENTICATED"
 _DEFAULT_DOCKER_HOST = "0.0.0.0"  # nosec B104: containers must accept published traffic.
 
 
@@ -56,6 +57,31 @@ def serving_port(proc_root: Path = _PROC_ROOT) -> int:
     return backend_port()
 
 
+def bind_host(arguments: Sequence[str]) -> str:
+    """The address Uvicorn will listen on."""
+    for index, argument in enumerate(arguments):
+        if argument.startswith("--host="):
+            return argument.partition("=")[2]
+        if argument == "--host" and index + 1 < len(arguments):
+            return arguments[index + 1]
+    return os.environ.get("OMNIVOICE_BIND_HOST", _DEFAULT_DOCKER_HOST)
+
+
+def require_api_key(arguments: Sequence[str]) -> None:
+    """Refuse to serve beyond the container without an administrator key."""
+    if os.environ.get("OMNIVOICE_API_KEY", "").strip():
+        return
+    if bind_host(arguments) in {"127.0.0.1", "::1", "localhost"}:
+        return
+    if os.environ.get(ALLOW_UNAUTHENTICATED_ENV, "").strip() == "1":
+        return
+    raise SystemExit(
+        "Refusing to start: OMNIVOICE_API_KEY is not set, so anyone who can reach "
+        "this port could use the server. Pass -e OMNIVOICE_API_KEY=<long random "
+        f"string>, or set {ALLOW_UNAUTHENTICATED_ENV}=1 to run without one."
+    )
+
+
 def healthcheck(proc_root: Path = _PROC_ROOT) -> None:
     """Probe the exact loopback port used by the serving container process."""
     connection = HTTPConnection("127.0.0.1", serving_port(proc_root), timeout=4)
@@ -74,6 +100,7 @@ def main() -> None:
     if supplied == ["--health-check"]:
         healthcheck()
         return
+    require_api_key(supplied)
     port = effective_port(supplied)
     os.environ["OMNIVOICE_PORT"] = str(port)
     os.execv(sys.executable, [sys.executable, *uvicorn_arguments(supplied, port)])

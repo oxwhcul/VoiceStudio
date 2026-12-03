@@ -2371,6 +2371,10 @@ from core.api_activity import ApiActivityMiddleware
 # Include rejected requests and the entire response stream; never read bodies.
 app.add_middleware(ApiActivityMiddleware)
 
+# Added last, so outermost: every gate and log below sees the corrected peer.
+from core.proxy_guard import ProxyGuardMiddleware
+app.add_middleware(ProxyGuardMiddleware)
+
 # Register canonical audio MIME types before any StaticFiles mount.
 # Python's `mimetypes.guess_type()` returns `audio/x-wav` for `.wav` and
 # `audio/x-flac` for `.flac` on most platforms — these are vendor-experimental

@@ -2603,9 +2603,9 @@ class MossTTSNanoBackend(TTSBackend):
             raise RuntimeError(
                 "moss_tts_nano exposes no usable model class; see Model Catalogue"
             )
-        checkpoint = os.environ.get(
-            "OMNIVOICE_MOSS_TTS_MODEL", "OpenMOSS-Team/MOSS-TTS-Nano"
-        )
+        from engines.moss_tts_nano_subprocess.main import resolve_checkpoint
+
+        checkpoint = _retry_once_with_fresh_hf_client(resolve_checkpoint, "MOSS-TTS-Nano")
         logger.info("Loading MOSS-TTS-Nano from %s", checkpoint)
         self._model = _retry_once_with_fresh_hf_client(
             lambda: model_cls.from_pretrained(checkpoint, trust_remote_code=True),

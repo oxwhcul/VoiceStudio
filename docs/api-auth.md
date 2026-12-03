@@ -278,6 +278,16 @@ frame or reason. Browsers may expose only a generic connection failure (`1006`).
 
 ---
 
+## Proxies on the same machine
+
+A direct loopback caller is an administrator. A loopback request that carries a
+proxy header (`Forwarded`, `X-Forwarded-*`, `X-Real-IP`, `CF-Connecting-IP`,
+`True-Client-IP` or `Via`) is treated as remote and needs the API key. A proxy or
+tunnel that adds none of these cannot be detected: set
+`OMNIVOICE_DISTRUST_LOOPBACK=1` together with `OMNIVOICE_API_KEY`.
+
+---
+
 ## Trusted networks
 
 `OMNIVOICE_TRUSTED_NETWORKS` is a comma-separated list of **CIDR ranges** whose
