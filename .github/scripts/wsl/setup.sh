@@ -6,7 +6,7 @@ export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 apt-get install -y -qq --no-install-recommends \
   build-essential pkg-config git curl ca-certificates unzip zip xz-utils file jq sudo \
-  python3 python3-venv pipx shellcheck zsh binutils zsync fakeroot \
+  python3 python3-dev python3-venv pipx shellcheck zsh binutils zsync fakeroot \
   ffmpeg squashfs-tools libsndfile1 libfuse2 fuse xvfb xauth openjdk-21-jdk-headless \
   libasound2-dev libxdo-dev libxtst-dev libx11-dev libxkbcommon-dev libwayland-dev libssl-dev \
   libgtk-3-0 libnss3 libxss1 libxtst6 libnotify4 libatspi2.0-0 libsecret-1-0 libgbm1 libasound2 \

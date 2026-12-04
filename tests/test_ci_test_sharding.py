@@ -18,7 +18,7 @@ def _collect(shard: str | None) -> set[str]:
     if shard:
         env["VOICESTUDIO_TEST_SHARD"] = shard
     out = subprocess.run(
-        [sys.executable, "-m", "pytest", "tests/test_ci_required_gate.py", "tests/test_ci_pytest_parallel.py",
+        [sys.executable, "-m", "pytest", "tests/test_ci_runtime_scope.py", "tests/test_ci_pytest_parallel.py",
          "--collect-only", "-q", "-p", "no:xdist", "-p", "no:cacheprovider"],
         cwd=ROOT, env=env, capture_output=True, text=True, check=True,
     ).stdout

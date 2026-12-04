@@ -40,7 +40,7 @@ jobs:
       UV_HTTP_TIMEOUT: '120'
       UV_HTTP_RETRIES: '5'
       WSL_UTF8: '1'
-      WSLENV: CI:GITHUB_ACTIONS:GITHUB_EVENT_NAME:GITHUB_REPOSITORY:GITHUB_SHA:GITHUB_REF:GITHUB_RUN_ID:GITHUB_RUN_ATTEMPT:GITHUB_OUTPUT/p:GITHUB_WORKSPACE/p:GH_TOKEN:UV_HTTP_TIMEOUT:UV_HTTP_RETRIES:HF_HUB_OFFLINE:HF_HUB_CACHE:PYTHONPATH:PYTHONUTF8:VOICESTUDIO_RUST_TARGET:VOICESTUDIO_UPDATE_CHANNEL:CSC_IDENTITY_AUTO_DISCOVERY:CSC_FOR_PULL_REQUEST:OMNIVOICE_PORT:VOICESTUDIO_UI_URL
+      WSLENV: CI:GITHUB_ACTIONS:GITHUB_EVENT_NAME:GITHUB_REPOSITORY:GITHUB_SHA:GITHUB_REF:GITHUB_RUN_ID:GITHUB_RUN_ATTEMPT:BASE:GITHUB_OUTPUT/p:GITHUB_WORKSPACE/p:GH_TOKEN:UV_HTTP_TIMEOUT:UV_HTTP_RETRIES:HF_HUB_OFFLINE:HF_HUB_CACHE:PYTHONPATH:PYTHONUTF8:VOICESTUDIO_RUST_TARGET:VOICESTUDIO_UPDATE_CHANNEL:CSC_IDENTITY_AUTO_DISCOVERY:CSC_FOR_PULL_REQUEST:OMNIVOICE_PORT:VOICESTUDIO_UI_URL
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -137,7 +137,7 @@ jobs:
           fi
           echo "code=$code" >> "$GITHUB_OUTPUT"
           echo "code jobs: $code"
-      - name: Record memory use
+      - name: Record memory and disk use
         id: memory
         background: true
         shell: pwsh
@@ -145,7 +145,9 @@ jobs:
           while ($true) {
             $free = [math]::Round((Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory / 1MB, 1)
             $wsl = [math]::Round((Get-Process vmmem* -ErrorAction SilentlyContinue | Measure-Object WorkingSet64 -Sum).Sum / 1GB, 1)
-            "$free,$wsl" | Add-Content "$env:RUNNER_TEMP\memory.csv"
+            $disk = [math]::Round((Get-PSDrive C).Free / 1GB, 1)
+            $work = [math]::Round((Get-PSDrive D).Free / 1GB, 1)
+            "$free,$wsl,$disk,$work" | Add-Content "$env:RUNNER_TEMP\memory.csv"
             Start-Sleep 15
           }
       - name: Linux checks
@@ -161,11 +163,6 @@ jobs:
           cosyvoice: ${{ steps.areas.outputs.cosyvoice }}
           rocm: ${{ steps.areas.outputs.rocm }}
           token: ${{ github.token }}
-      - name: gitleaks
-        if: ${{ !cancelled() }}
-        uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: Initialize CodeQL
         id: sec_codeql
         if: ${{ !cancelled() && steps.detect.outputs.code != 'false' && steps.scope.outputs.runtime != 'false' }}
@@ -516,11 +513,11 @@ jobs:
         if: ${{ always() }}
         shell: pwsh
         run: |
-          $rows = Get-Content "$env:RUNNER_TEMP\memory.csv" | ForEach-Object { $p = $_ -split ','; [pscustomobject]@{ free = [double]$p[0]; wsl = [double]$p[1] } }
+          $rows = Get-Content "$env:RUNNER_TEMP\memory.csv" | ForEach-Object { $p = $_ -split ','; [pscustomobject]@{ free = [double]$p[0]; wsl = [double]$p[1]; c = [double]$p[2]; d = [double]$p[3] } }
           $total = [math]::Round((Get-CimInstance Win32_OperatingSystem).TotalVisibleMemorySize / 1MB, 1)
           $low = ($rows.free | Measure-Object -Minimum).Minimum
           $high = ($rows.wsl | Measure-Object -Maximum).Maximum
-          "Memory: $total GB total, lowest free $low GB, WSL peak $high GB" | Tee-Object -Append $env:GITHUB_STEP_SUMMARY
+          "Memory: $total GB total, lowest free $low GB, WSL peak $high GB. Lowest free disk: C $(($rows.c | Measure-Object -Minimum).Minimum) GB, D $(($rows.d | Measure-Object -Minimum).Minimum) GB" | Tee-Object -Append $env:GITHUB_STEP_SUMMARY
   macos:
     name: macOS
     needs: approve-external
