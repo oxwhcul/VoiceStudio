@@ -1,0 +1,46 @@
+# Throwaway: can one Windows VM do the Linux job inside WSL 2? Never merged.
+name: WSL probe
+
+on:
+  push:
+    branches: [ci/wsl-probe]
+
+permissions: {}
+
+jobs:
+  probe:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    env:
+      # WSL_UTF8 keeps wsl.exe's own messages readable in the log.
+      WSL_UTF8: "1"
+    steps:
+      - name: Install Ubuntu 22.04 under WSL
+        shell: pwsh
+        run: |
+          wsl --install Ubuntu-22.04 --no-launch --web-download
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          wsl -d Ubuntu-22.04 -u root -- uname -a
+          wsl --list --verbose
+      - name: Kernel features the Linux job needs
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          wsl -d Ubuntu-22.04 -u root -- bash -c "ls -l /dev/kvm /dev/fuse; grep -cE 'vmx|svm' /proc/cpuinfo; nproc; free -g; df -h /"
+      - name: Packages the Linux job installs
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          wsl -d Ubuntu-22.04 -u root -- bash -c "apt-get update -qq && apt-get install -y -qq ffmpeg squashfs-tools xvfb libfuse2 libasound2-dev libxdo-dev libxtst-dev libx11-dev libxkbcommon-dev libwayland-dev libssl-dev pkg-config"
+      - name: Packages the speech-runtime build needs
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          wsl -d Ubuntu-22.04 -u root -- bash -c "apt-cache policy glslc libvulkan-dev spirv-headers"
+      - name: A failing command fails the step
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          wsl -d Ubuntu-22.04 -u root -- bash -c "exit 7"
+          if ($LASTEXITCODE -ne 7) { throw "exit code was $LASTEXITCODE" }
+          exit 0
