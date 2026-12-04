@@ -1,6 +1,6 @@
 # Security scanning — runs on PRs, on push to main, and weekly. The secret scan
 # runs on every PR; CodeQL, bandit and the dependency audits are skipped for PRs
-# that only touch docs/, mobile/ or Markdown (see the `changes` job).
+# that only touch docs/, mobile/ or Markdown (see the `detect` step).
 #
 # Complements the CodeRabbit + Greptile app reviews (which fire on PR creation)
 # with deterministic checks:
@@ -44,30 +44,39 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  # A pull request whose every changed file is documentation or mobile-only source
-  # cannot change what CodeQL (Python, JS/TS), bandit or the dependency audits
-  # analyse, so those four jobs are skipped for it. The secret scan always runs,
-  # and every push to main, the weekly schedule and manual runs scan everything.
-  # Any doubt (API failure, deleted/renamed file, 3000+ files) means "true".
-  changes:
-    name: Changed paths
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
+  # Every scan in one VM. The secret scan always runs (it needs full history);
+  # the rest are skipped for changes that cannot affect what they analyse.
+  scan:
+    name: Security scan
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
     permissions:
       contents: read
       pull-requests: read
-    outputs:
-      code: ${{ steps.detect.outputs.code }}
-      runtime: ${{ steps.scope.outputs.runtime }}
+      security-events: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # gitleaks needs full history to scan all commits on push events.
+          fetch-depth: 0
+          # No authed git needed after clone; don't persist GITHUB_TOKEN.
           persist-credentials: false
+
+      - name: gitleaks
+        uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # GITLEAKS_LICENSE is only required for GitHub *organizations*; this is
+          # a personal public repo, so the action runs free without it.
+
       - id: scope
+        if: ${{ !cancelled() }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 .github/scripts/ci_scope.py
+
       - id: detect
+        if: ${{ !cancelled() }}
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -91,48 +100,12 @@ jobs:
           echo "code=$code" >> "$GITHUB_OUTPUT"
           echo "code jobs: $code"
 
-  # ── Secret scanning (gating) ─────────────────────────────────────────────
-  # Full-history scan on push to main; PR-diff scan on pull_request (faster,
-  # and the action picks the right mode from the event automatically).
-  secrets:
-    name: Secret scan (gitleaks)
-    runs-on: ubuntu-22.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          # gitleaks needs full history to scan all commits on push events.
-          fetch-depth: 0
-          # No authed git needed after clone; don't persist GITHUB_TOKEN.
-          persist-credentials: false
-      - name: gitleaks
-        uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # GITLEAKS_LICENSE is only required for GitHub *organizations*; this is
-          # a personal public repo, so the action runs free without it.
-
-  # ── CodeQL SAST (Python + JS/TS) ─────────────────────────────────────────
-  codeql:
-    name: CodeQL (${{ matrix.language }})
-    needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && needs.changes.outputs.runtime != 'false' }}
-    runs-on: ubuntu-22.04
-    permissions:
-      contents: read
-      security-events: write
-    strategy:
-      fail-fast: false
-      matrix:
-        language: [python, javascript-typescript]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
       - name: Initialize CodeQL
+        id: codeql
+        if: ${{ !cancelled() && steps.detect.outputs.code != 'false' && steps.scope.outputs.runtime != 'false' }}
         uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
-          languages: ${{ matrix.language }}
+          languages: python, javascript-typescript
           # Both targets are interpreted — no compiled build step needed.
           build-mode: none
           # Scope analysis to shipped product code. The excluded trees never
@@ -157,25 +130,11 @@ jobs:
               - "**/*.test.tsx"
 
       - name: Analyze
+        if: ${{ !cancelled() && steps.detect.outputs.code != 'false' && steps.scope.outputs.runtime != 'false' && steps.codeql.outcome == 'success' }}
         uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
-        with:
-          category: "/language:${{ matrix.language }}"
-
-  # ── Python SAST (bandit → SARIF) ─────────────────────────────────────────
-  bandit:
-    name: Python SAST (bandit)
-    needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && needs.changes.outputs.runtime != 'false' }}
-    runs-on: ubuntu-22.04
-    permissions:
-      contents: read
-      security-events: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
 
       - name: Setup Python 3.11
+        if: ${{ !cancelled() && steps.detect.outputs.code != 'false' && steps.scope.outputs.runtime != 'false' }}
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.11"
@@ -189,6 +148,8 @@ jobs:
       # (pulls in sarif-om + jschema-to-python). Plain `bandit` rejects
       # `-f sarif`, so install via the extra spec.
       - name: Run bandit
+        id: bandit
+        if: ${{ !cancelled() && steps.detect.outputs.code != 'false' && steps.scope.outputs.runtime != 'false' }}
         continue-on-error: true
         run: |
           # Pinned deliberately: `pipx run` resolves the analyser from PyPI at run
@@ -200,38 +161,24 @@ jobs:
       # continue-on-error: this job is reporting-only. If bandit can't write a
       # SARIF for any reason (no findings dir, pipx hiccup), don't fail the job.
       - name: Upload bandit SARIF
+        if: always() && steps.bandit.outcome != 'skipped'
         uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
-        if: always()
         continue-on-error: true
         with:
           sarif_file: bandit.sarif
           category: bandit
 
-  # ── Dependency advisories (reporting) ────────────────────────────────────
-  dependencies:
-    name: Dependency audit
-    needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && needs.changes.outputs.runtime != 'false' }}
-    runs-on: ubuntu-22.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
       - name: Install uv
+        if: ${{ !cancelled() && steps.detect.outputs.code != 'false' && steps.scope.outputs.runtime != 'false' }}
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           enable-cache: true
           cache-dependency-glob: "uv.lock"
 
-      - name: Setup Python 3.11
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.11"
-
       # Audit the resolved Python environment. Non-gating: a transitive
       # advisory with no fix available should not wall off every PR.
       - name: pip-audit (Python)
+        if: ${{ !cancelled() && steps.detect.outputs.code != 'false' && steps.scope.outputs.runtime != 'false' }}
         continue-on-error: true
         run: |
           bash scripts/uv-sync-retry.sh
@@ -239,6 +186,7 @@ jobs:
 
       # Same bun as package.json packageManager (tests/test_bun_toolchain_pins.py).
       - name: Setup Bun
+        if: ${{ !cancelled() && steps.detect.outputs.code != 'false' && steps.scope.outputs.runtime != 'false' }}
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: '1.4.2'
@@ -246,6 +194,7 @@ jobs:
       # `bun audit` reports advisories against the root workspace lockfile
       # (bun.lock, which covers Electron). Non-gating for the same reason.
       - name: bun audit (Electron)
+        if: ${{ !cancelled() && steps.detect.outputs.code != 'false' && steps.scope.outputs.runtime != 'false' }}
         continue-on-error: true
         run: |
           bun install --frozen-lockfile

@@ -129,7 +129,7 @@ _StrictLoader.add_constructor(
 def test_the_scan_finds_the_references_it_checks() -> None:
     """A pattern that silently matches nothing would pass every check below."""
     found = _uses()
-    assert len(found) > 100, f"only {len(found)} action references were discovered"
+    assert len(found) > 60, f"only {len(found)} action references were discovered"
     assert any(len(str(use["action"]).split("/")) == 3 for use in found), (
         "subpath actions such as gradle/actions/setup-gradle were not discovered"
     )

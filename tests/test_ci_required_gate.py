@@ -22,7 +22,7 @@ def test_the_required_gate_only_reads_job_results():
     assert GATE["name"] == "Tests (backend + frontend)"
     assert [step.get("uses") for step in GATE["steps"]] == [None]
     assert "electron/" not in GATE["steps"][0]["run"]
-    runs = [step["run"] for step in WORKFLOW["jobs"]["electron-smokes"]["steps"] if "run" in step]
+    runs = [step["run"] for step in WORKFLOW["jobs"]["browser-tests"]["steps"] if "run" in step]
     assert any("node electron/tests/run-renderer-smokes.mjs" in run for run in runs)
 
 
@@ -35,7 +35,7 @@ def test_every_job_feeds_the_required_gate():
 
 RESULTS = {name: value for name, value in GATE["env"].items()
            if value.endswith(".result }}") and name != "CHANGES_RESULT"}
-ELECTRON_VARS = {"ELECTRON", "SMOKES", "CRAWLER", "NATIVE_PACKAGE", "DESKTOP_UI", "RELEASE_SMOKE"}
+ELECTRON_VARS = {"BROWSER"}
 
 
 def _gate(**overrides) -> int:
@@ -75,5 +75,5 @@ def test_a_documentation_only_change_passes_with_every_job_skipped(cla):
     skipped = {name: "skipped" for name in RESULTS}
     assert _gate(**skipped, RUNTIME_NEEDED="false", CLA_HOLD=cla) == 0
     # ...but not with a job that ran anyway, nor when detection itself failed.
-    assert _gate(**(skipped | {"RELEASE_SMOKE": "success"}), RUNTIME_NEEDED="false") != 0
+    assert _gate(**(skipped | {"DESKTOP": "success"}), RUNTIME_NEEDED="false") != 0
     assert _gate(**skipped, RUNTIME_NEEDED="false", CHANGES_RESULT="failure") != 0
