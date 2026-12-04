@@ -25,32 +25,6 @@ def test_ci_cancels_superseded_pr_and_dev_runs_but_never_main_commits():
     assert concurrency["cancel-in-progress"] == "${{ github.event_name == 'pull_request' || github.event_name == 'push' && github.ref == 'refs/heads/dev' }}"
 
 
-def test_mobile_preserves_each_main_and_manual_validation():
-    concurrency = _load("mobile.yml")["concurrency"]
-    # A shared main group retains only one pending run even when cancellation
-    # is false. Each main push/dispatch needs its own group; PRs and dev supersede.
-    assert concurrency["group"] == (
-        "mobile-${{ (github.event_name == 'pull_request' || github.event_name == 'push' && github.ref == 'refs/heads/dev') && github.ref || github.run_id }}"
-    )
-    assert concurrency["cancel-in-progress"] == "${{ github.event_name == 'pull_request' || github.event_name == 'push' && github.ref == 'refs/heads/dev' }}"
-
-
-def test_mobile_builds_on_pull_requests_only_for_mobile_changes():
-    """Locale and package.json edits must not start the 25-minute iOS and Android builds.
-
-    They reach the apps through generated files under mobile/, which
-    tests/test_mobile_contract.py (run by ci.yml) keeps in step; `main` still builds on them.
-    """
-    import yaml
-
-    workflow = yaml.safe_load((ROOT / ".github/workflows/mobile.yml").read_text(encoding="utf-8"))
-    triggers = workflow.get("on", workflow.get(True))
-    pr_paths = triggers["pull_request"]["paths"]
-    assert "mobile/**" in pr_paths
-    assert not [p for p in pr_paths if "locales" in p or p in ("package.json", "electron/src/shared/languages.json")]
-    assert any("locales" in p for p in triggers["push"]["paths"])
-
-
 def test_workflows_do_not_schedule_retired_macos_runners():
     # Parse first: historical comments are fine, scheduling an unavailable image is not.
     # macOS 14 is already in scheduled brownout and retires on November 2, 2026.

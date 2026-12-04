@@ -531,46 +531,17 @@ test-only PR. Docker Hub overview edits still publish through the small
   and bundle signature checks, the packaged startup smoke test (on Linux through
   the `voicestudio` entry, as the AppImage starts it) and
   `electron/tests/cli-bundle-smoke.mjs`.
-- **Install smoke:** the three-OS install (`install-smoke.yml`, 6-10 minutes per system) runs on a
-  pull request only when it touches a file that affects installation: manifests and lockfiles,
-  the installer scripts, Electron packaging, the runtime setup code (`electron/src/main/` setup,
-  runtime, wheel-prefetch and pypi-mirror modules; `backend/services/sidecar_*.py`, `media_tools.py`,
-  `endpoint_race.py`), `deploy/install-worker/` or the workflow itself, and not for documentation or
-  test-only changes. Pushes to `main` use the same path list and the documentation/test-only skip;
-  manual runs always run it. A newer push cancels the superseded pull-request run. `tests/test_install_smoke_workflow.py` keeps the path list complete.
-- **CI scope:** the Electron-only jobs (UI crawler, Desktop UI, Linux native
-  package, release smoke, `Tests (Electron)` and `Electron renderer smokes`) are skipped on a
-  pull request whose every changed file is an *edit or addition* under `backend/`
-  (except `backend/assets/`), `omnivoice/`, `docs/` or `mobile/`, a Python file under `tests/` or `scripts/`
-  (except the scripts the desktop build runs or ships: `freeze_cli.py`,
-  `smoke_windows_rocm.py`, `check_glibc_floor.py`),
-  a root `*.md`, `Makefile`, or a workflow other than `ci.yml` and
-  `electron-*.yml`. Any other path (including `pyproject.toml`, `uv.lock`, `package.json`,
-  `bun.lock` and shared test fixtures), any file that is not a plain edit or addition (**deleted, renamed**, copied or type-changed), 3,000 or
-  more files, and every push to `main` run the full matrix; so does a failed
-  detection. Skipped jobs show as skipped in the PR. If the merge queue is ever
-  turned on (it needs an organization-owned repository; see
-  `docs/RELEASING.md` → Merge queue), a queue run applies the same rule to the
-  queue commit against its base (300 files or more run everything). The rule is
-  the `changes` job in `.github/workflows/ci.yml`.
-- **Nix build scope:** the optional flake workflow uses the shared
-  `.github/scripts/ci_scope.py` detector on pull requests, main pushes and merge
-  groups. Documentation and test-only edits, including inline tests and
-  `docs/install/nix.md`, produce an explicit successful skip. Runtime/mixed
-  changes, flake/config/lockfiles, bundled logos, license data and the shared
-  runtime CI harness still build; unknown, failed or truncated change detection
-  runs the build. Merge groups retain the package's mobile and unrelated
-  `.github/` exclusions; the Nix workflow itself always qualifies. Explicit
-  manual/release events remain full, and the existing unsigned-CLA hold remains.
-- **Mobile artifacts:** uploads retry once after ten seconds when the first
-  attempt fails and the run is not cancelled. Both attempts use the same
-  artifact name and inputs; a failed retry still fails the job, and pass-cache
-  markers remain after the terminal upload. Native tests are never skipped
-  because an upload failed.
-- **One job per category:** `ci.yml` runs one job each for Python tests,
-  Electron checks and browser tests, plus one per desktop OS; `security.yml`
-  and `mobile.yml` run one job each. Later checks in a job still run after an
-  earlier one fails, as long as their setup succeeded.
+- **One VM per operating system:** `ci.yml` has a Linux, a macOS and a Windows
+  job, and each runs every check for its system. Linux also runs the security
+  scans and Android. Every step is guarded with `!cancelled()`, so one failure
+  does not hide later results; rerunning repeats the whole system's checks.
+- **What gets skipped:** documentation/test-only changes skip runtime checks
+  (`.github/scripts/ci_scope.py`), the Electron steps are skipped for pull
+  requests that cannot affect them, and install, CosyVoice, ROCm recipe, Android
+  and action-contract checks run only for their own paths
+  (`.github/scripts/ci_areas.py`). The weekly run does the security scans only.
+- **Runtime build:** `build-omnivoice-tts.yml` stays separate because it needs a
+  newer Ubuntu than the desktop package is built on.
 
 - **Closed PRs stop their CI:** merging or closing a PR cancels its queued and
   running pull-request workflows (`.github/workflows/cancel-closed-pr-runs.yml`);

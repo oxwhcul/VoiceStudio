@@ -156,60 +156,6 @@ def test_manual_and_scheduled_runs_remain_full(event):
     assert scope.detect(event, {}, "owner/repo")
 
 
-def _skipped_gate_env(gate: dict) -> dict:
-    """Every job the required check reads, skipped, as a documentation-only run reports them."""
-    results = {name: "skipped" for name, value in gate["env"].items()
-               if value.endswith(".result }}") and name != "CHANGES_RESULT"}
-    return results | {"RUNTIME_NEEDED": "false", "CHANGES_RESULT": "success", "ELECTRON_NEEDED": "true"}
-
-
-def test_only_an_explicit_successful_skip_can_satisfy_the_required_check():
-    workflow = yaml.load((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
-    gate = workflow["jobs"]["test"]
-    assert gate["name"] == "Tests (backend + frontend)"
-    script = gate["steps"][0]["run"]
-    env = _skipped_gate_env(gate)
-    assert {"PYTHON", "ELECTRON", "BROWSER", "DESKTOP"} <= set(env)
-    assert subprocess.run(["bash", "-eu", "-c", script], env=env, capture_output=True).returncode == 0
-    for override in ({"CHANGES_RESULT": "failure"}, {"RUNTIME_NEEDED": ""}, {"PYTHON": "failure"},
-                     {"DESKTOP": "failure"}):
-        assert subprocess.run(["bash", "-eu", "-c", script], env=env | override, capture_output=True).returncode != 0
-
-
-@pytest.mark.parametrize("filename", ["ci.yml", "install-smoke.yml", "cosyvoice-dependencies.yml"])
-def test_all_workflows_share_the_conservative_runtime_classifier(filename):
-    workflow = yaml.load((ROOT / ".github/workflows" / filename).read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
-    jobs = workflow["jobs"]
-    assert jobs["changes"]["outputs"]["runtime"] == "${{ steps.scope.outputs.runtime }}"
-    assert any(step.get("run") == "python3 .github/scripts/ci_scope.py" for step in jobs["changes"]["steps"])
-    names = {"ci.yml": ["test-python", "test-electron", "browser-tests", "desktop"],
-             "install-smoke.yml": ["install"], "cosyvoice-dependencies.yml": ["native-dependencies"]}
-    for name in names[filename]:
-        assert "needs.changes.outputs.runtime != 'false'" in jobs[name]["if"]
-
-
-@pytest.mark.parametrize("filename,job,step", [
-    ("mobile.yml", "android", "Build, unit tests, lint"),
-    ("security.yml", "scan", "Run bandit"),
-])
-def test_single_job_workflows_gate_their_steps_on_the_classifier(filename, job, step):
-    workflow = yaml.load((ROOT / ".github/workflows" / filename).read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
-    steps = workflow["jobs"][job]["steps"]
-    assert any(s.get("run") == "python3 .github/scripts/ci_scope.py" and s.get("id") == "scope" for s in steps)
-    assert "steps.scope.outputs.runtime != 'false'" in next(s for s in steps if s.get("name") == step)["if"]
-
-
-def test_backend_smokes_run_despite_a_skipped_internal_approval():
-    workflow = yaml.load((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
-    smoke = workflow["jobs"]["desktop"]
-    assert smoke["needs"] == "changes"
-    # An explicit status function avoids Actions' implicit success() propagating
-    # the skipped approve-external ancestor through an otherwise successful job.
-    assert "!cancelled()" in smoke.get("if", "")
-    assert "needs.changes.result != 'skipped'" in smoke["if"]
-    assert "needs.changes.outputs.runtime != 'false'" in smoke["if"]
-
-
 # ── The CLA hold ────────────────────────────────────────────────────────
 
 ALICE = {"login": "alice", "id": 1001, "type": "User"}
@@ -245,3 +191,12 @@ def _api(signed_ids, labels=()):
             return {"content": base64.b64encode(json.dumps(store).encode()).decode()}
         return {"user": ALICE, "labels": [{"name": n} for n in labels]}
     return answer
+
+
+@pytest.mark.parametrize("job", ["linux", "macos", "windows"])
+def test_every_ci_job_uses_the_conservative_runtime_classifier(job):
+    workflow = yaml.load((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+    steps = workflow["jobs"][job]["steps"]
+    assert any(s.get("run") == "python3 .github/scripts/ci_scope.py" and s.get("id") == "scope" for s in steps)
+    tested = next(s for s in steps if s.get("name") == "Run smoke tests")
+    assert "steps.scope.outputs.runtime != 'false'" in tested["if"]

@@ -58,7 +58,7 @@ VoiceStudio runs **100% locally** by default. The primary attack surface is:
 
 ## Automated scanning
 
-Every pull request and push to `main` runs [`.github/workflows/security.yml`](workflows/security.yml):
+Every pull request and push to `main` runs the Linux job in [`.github/workflows/ci.yml`](workflows/ci.yml):
 
 - **gitleaks** — secret scanning (fails CI on a leaked credential)
 - **CodeQL** — Python + JavaScript/TypeScript static analysis → Security tab
