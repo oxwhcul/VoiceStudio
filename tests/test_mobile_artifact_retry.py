@@ -6,8 +6,8 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 UPLOADS = (
-    ("android", "android-reports", "failure() && steps.pass.outputs.hit != 'true'"),
-    ("android-screenshots", "android-play-screenshots", "always()"),
+    ("android", "android-reports", "failure()"),
+    ("android", "android-play-screenshots", "always() && steps.tour.outcome != 'skipped'"),
 )
 
 
@@ -24,8 +24,7 @@ def test_mobile_upload_has_one_bounded_terminal_retry(
     assert first["continue-on-error"] is True
     assert first["id"]
     expression = "!cancelled() && steps." + first["id"] + ".outcome == 'failure'"
-    condition = ("steps.pass.outputs.hit != 'true' && " + expression
-                 if any(step.get("id") == "pass" for step in steps) else "${{ " + expression + " }}")
+    condition = "${{ " + expression + " }}"
     # Outcome survives continue-on-error; conclusion would hide the failure.
     assert retry["if"] == condition
     assert retry.get("continue-on-error", False) is False
@@ -38,14 +37,6 @@ def test_mobile_upload_has_one_bounded_terminal_retry(
     assert backoff["run"].strip() == "sleep 10"
     assert steps[index + 2] is retry
     assert backoff.get("continue-on-error", False) is False
-    markers = [
-        i for i, step in enumerate(steps)
-        if step.get("uses", "").startswith("actions/cache/save@")
-        and step.get("with", {}).get("key") == "${{ steps.pass.outputs.key }}"
-    ]
-    if markers:
-        assert markers == [len(steps) - 1], "Pass marker stays last, after terminal upload"
-        assert steps[-1]["if"] == "steps.pass.outputs.hit != 'true' && steps.pass.outputs.record == 'true'"
 
 
 def test_every_mobile_artifact_upload_belongs_to_a_bounded_pair() -> None:

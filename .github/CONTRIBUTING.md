@@ -397,7 +397,7 @@ bun run --cwd electron build
 bun run --cwd electron test:desktop-ui
 
 # The bundled `voicestudio` command, built as installers build it (needs uv).
-# CI runs this on all three systems (Release smoke on macOS and Linux, Desktop UI on Windows).
+# CI runs this on all three systems (the "Desktop" CI jobs).
 node electron/tests/cli-bundle-smoke.mjs
 
 # Offline renderer smokes (what CI runs): start the smoke server, then the runner.
@@ -408,7 +408,7 @@ OMNIVOICE_PORT=3999 bun run --cwd electron smoke:server &
 OMNIVOICE_PORT=3999 VOICESTUDIO_UI_URL=http://localhost:3912 PLAYWRIGHT_CHANNEL=chromium \
   node electron/tests/run-renderer-smokes.mjs [name-filter ...]
 
-# UI crawler (the "UI crawler (n/3)" CI jobs, VOICESTUDIO_CRAWL_SHARD=n/3), against the same smoke server:
+# UI crawler (the "Browser tests" CI job, which runs VOICESTUDIO_CRAWL_SHARD=1/3 to 3/3), against the same smoke server:
 # clicks every enabled button on every route, then the buttons a filled-in form
 # enables, then one level into each dialog, while API writes answer normally,
 # with 500, with a network error, or with broken JSON. It fails on a spinner
@@ -567,32 +567,11 @@ test-only PR. Docker Hub overview edits still publish through the small
   artifact name and inputs; a failed retry still fails the job, and pass-cache
   markers remain after the terminal upload. Native tests are never skipped
   because an upload failed.
-- **Pass cache:** the heavy jobs in `ci.yml` (Python tests, the Electron jobs,
-  UI crawler, Desktop UI, release smoke, smokes) and in `mobile.yml` (iOS, Android and their
-  inference tests) skip their steps, and still pass, when their exact inputs
-  already passed. Each job hashes the git entries (mode, content and path) of
-  the files it reads, plus its workflow file and `.github/actions/ci-pass`; a
-  green run saves an empty cache marker under that key as its last step. Only
-  pull-request and merge-queue runs skip; pushes to `main`, manual runs,
-  releases and the CLA, identity and security checks always run in full, and
-  `main`'s runs save the markers pull requests reuse. Each job lists its
-  inputs next to its `ci-pass` step; when a job starts reading a new file
-  outside them, add it there. To force a full run, use **Run workflow** on the
-  branch. `tests/test_ci_pass_cache.py` checks the gating. Mobile pass keys also
-  include the shared diagnostics policy, destination and golden event fixture.
-  The two iOS pass keys exclude only Android implementation/build subtrees;
-  iOS, shared contracts, native pins and resource-generator inputs still
-  invalidate them. This reuses a prior green result only for pull-request and
-  merge-group runs; the cache never skips main pushes, manual verification or
-  release builds. The iOS screenshot tour waits for a hittable native tab,
-  its selected state and its destination before capturing a screen. A failed
-  navigation records a test failure and stops that tour, rather than collecting
-  screenshots of the previous page; it never retries the tap.
-  The `Security` workflow works the same way: CodeQL, bandit and the dependency
-  audits are skipped for a PR that only edits files under `docs/` or `mobile/` or
-  Markdown, while the secret scan always runs (rule: its own `changes` job).
-  The Docker image build on `main` skips merges that only touch `docs/`, `mobile/`,
-  `changelog.d/` or `CHANGELOG.md`.
+- **One job per category:** `ci.yml` runs one job each for Python tests,
+  Electron checks and browser tests, plus one per desktop OS; `security.yml`
+  and `mobile.yml` run one job each. Later checks in a job still run after an
+  earlier one fails, as long as their setup succeeded.
+
 - **Closed PRs stop their CI:** merging or closing a PR cancels its queued and
   running pull-request workflows (`.github/workflows/cancel-closed-pr-runs.yml`);
   the repository is capped at 20 concurrent jobs, so they would only delay others.

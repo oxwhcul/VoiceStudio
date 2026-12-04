@@ -3,7 +3,7 @@
 v0.5.8-beta.4's packaging broke only at tag time: no pull request built the bundled
 CLI inside a packaged app (macOS kept a link into a deleted build folder; the Linux
 public entry rejected the switches the packaged smoke test passes). ci.yml's
-release smoke builds the unpacked app with electron-builder and runs the release's
+desktop job builds the unpacked app with electron-builder and runs the release's
 packaged-app checks on the release's own Linux and macOS runners.
 """
 from __future__ import annotations
@@ -21,7 +21,7 @@ def _workflow(name: str) -> dict:
 
 
 CI = _workflow("ci.yml")
-JOB = CI["jobs"]["release-smoke"]
+JOB = CI["jobs"]["desktop"]
 RELEASE = _workflow("electron-build.yml")["jobs"]["package"]
 
 
@@ -36,15 +36,15 @@ def _legs(job: dict) -> dict[str, dict]:
 def test_release_smoke_uses_the_release_runners_and_targets():
     legs = _legs(JOB)
     release = {leg["target"]: leg for leg in RELEASE["strategy"]["matrix"]["include"]}
-    assert set(legs) == {"linux", "darwin"}
+    assert set(legs) == {"linux", "darwin", "win32"}
     for leg in legs.values():
         # Jammy on Linux: the glibc floor of the Snap base the .deb is repackaged onto.
         shipped = release[leg["target"]]
-        assert (leg["runner"], leg["platform"], leg["arch"], leg["flags"]) == (
+        assert (leg["os"], leg["platform"], leg["arch"], leg["flags"]) == (
             shipped["runner"], shipped["platform"], shipped["arch"], shipped["flags"])
-    assert JOB["env"]["VOICESTUDIO_RUST_TARGET"] == "${{ matrix.target }}"
-    assert JOB["env"]["CSC_IDENTITY_AUTO_DISCOVERY"] == "false"
-    assert JOB["timeout-minutes"] <= 20
+    package = next(s for s in JOB["steps"] if s.get("name") == "Package the unpacked app")
+    assert package["env"]["VOICESTUDIO_RUST_TARGET"] == "${{ matrix.target }}"
+    assert package["env"]["CSC_IDENTITY_AUTO_DISCOVERY"] == "false"
 
 
 def _mentions_secrets(value) -> bool:
@@ -55,7 +55,8 @@ def _mentions_secrets(value) -> bool:
 def test_release_smoke_signs_ad_hoc_and_never_sees_a_certificate():
     # electron-builder skips signing on pull requests unless told otherwise; the
     # macOS bundle then keeps Electron's stale signature and fails `codesign --verify`.
-    assert JOB["env"]["CSC_FOR_PULL_REQUEST"] == "true"
+    package = next(s for s in JOB["steps"] if s.get("name") == "Package the unpacked app")
+    assert package["env"]["CSC_FOR_PULL_REQUEST"] == "true"
     # ...which is only safe because no signing material can reach the job: neither
     # its own definition nor the workflow-level env it inherits may read the
     # `secrets` context in any form (secrets.X, secrets['X'], toJSON(secrets)),
@@ -77,11 +78,11 @@ def test_the_secret_scan_catches_every_reference_form():
     assert not _mentions_secrets({"env": {"X": "${{ github.sha }}"}})
 
 
-def test_release_smoke_is_gated_like_the_other_electron_jobs():
-    assert JOB["needs"] == "changes"
-    assert JOB["if"] == CI["jobs"]["electron-ui"]["if"]
-    assert "outputs.electron != 'false'" in JOB["if"] and "outputs.runtime != 'false'" in JOB["if"]
-    assert "release-smoke" in CI["jobs"]["test"]["needs"]
+def test_release_smoke_steps_are_gated_on_electron_detection():
+    assert JOB["needs"] == "changes" and "outputs.runtime != 'false'" in JOB["if"]
+    package = next(s for s in JOB["steps"] if s.get("name") == "Package the unpacked app")
+    assert "outputs.electron != 'false'" in package["if"]
+    assert "desktop" in CI["jobs"]["test"]["needs"]
 
 
 def test_release_smoke_packages_the_unpacked_app_and_runs_the_release_checks():
@@ -115,8 +116,8 @@ def test_the_bundled_uv_is_staged_by_one_script_everywhere():
 
 def test_each_desktop_os_runs_the_cli_bundle_smoke_exactly_once():
     smoke = "node electron/tests/cli-bundle-smoke.mjs"
-    desktop = next(s for s in CI["jobs"]["electron-ui"]["steps"] if smoke in s.get("run", ""))
-    assert "runner.os == 'Windows'" in desktop["if"]
-    assert {leg["label"] for leg in CI["jobs"]["electron-ui"]["strategy"]["matrix"]["include"]} == {
-        "macOS", "Windows", "Linux"}
-    assert {leg["label"] for leg in _legs(JOB).values()} == {"macOS", "Linux"}
+    conditions = sorted(s["if"] for s in JOB["steps"] if s.get("run", "") == smoke)
+    assert len(conditions) == 2
+    assert sum("runner.os == 'Windows'" in c for c in conditions) == 1
+    assert sum("runner.os != 'Windows'" in c for c in conditions) == 1
+    assert {leg["label"] for leg in _legs(JOB).values()} == {"macOS", "Windows", "Linux"}

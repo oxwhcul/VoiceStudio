@@ -26,8 +26,9 @@ WORKFLOW = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text(encoding
 STEP = next(s for s in WORKFLOW["jobs"]["changes"]["steps"] if s.get("id") == "detect")
 SCRIPT = STEP["run"]
 # The jobs change detection may skip; every other job runs whenever runtime CI does.
-ELECTRON_JOBS = ("ui-crawler", "linux-native-package", "electron-ui", "test-electron", "electron-smokes",
-                 "release-smoke")
+# Jobs skipped as a whole when nothing can affect Electron; `test-electron` and
+# `desktop` also carry other checks, so they skip their Electron steps instead.
+ELECTRON_JOBS = ("browser-tests",)
 HAS_GREP_P = subprocess.run(["grep", "-P", "x"], input=b"", capture_output=True).returncode != 2
 pytestmark = pytest.mark.skipif(not HAS_GREP_P, reason="needs GNU grep -P, as on the Actions runner")
 
@@ -253,61 +254,26 @@ def test_the_jq_expression_emits_status_and_filename_for_renames_too(tmp_path):
 
 # --- structure ----------------------------------------------------------------------
 
-def test_the_electron_jobs_are_gated_on_the_detection_and_survive_its_failure():
+def test_the_electron_work_is_gated_on_the_detection_and_survives_its_failure():
     jobs = WORKFLOW["jobs"]
-    for name in ELECTRON_JOBS:
+    gated = "needs.changes.outputs.electron != 'false'"
+    for name in ("test-python", "test-electron", "browser-tests", "desktop"):
         assert jobs[name]["needs"] == "changes", name
         condition = jobs[name]["if"]
-        assert "!cancelled()" in condition and "outputs.electron != 'false'" in condition, name
-        assert "needs.changes.result != 'skipped'" in condition, name
-    # the merge gate always reports, even if detection broke
-    assert jobs["test-python"]["needs"] == "changes"
-    python_condition = jobs["test-python"]["if"]
-    assert "!cancelled()" in python_condition and "needs.changes.result != 'skipped'" in python_condition
-    assert "needs.changes.outputs.runtime != 'false'" in python_condition
-    # `test` is the required check: it must wait for every other job and always report,
-    # and may accept a skipped Electron job only when detection said "false".
+        assert "!cancelled()" in condition and "needs.changes.result != 'skipped'" in condition, name
+        assert "needs.changes.outputs.runtime != 'false'" in condition, name
+        assert ("outputs.electron != 'false'" in condition) == (name in ELECTRON_JOBS), name
+    for job, step in (("test-electron", "Electron typecheck, tests and production contract"),
+                      ("desktop", "Desktop UI tests"), ("desktop", "Package the unpacked app")):
+        assert gated in next(s for s in jobs[job]["steps"] if s.get("name") == step)["if"], step
+    # `test` waits for every job, always reports, and may accept a skipped
+    # Electron-only job only when detection said "false".
     assert set(jobs["test"]["needs"]) == set(jobs) - {"test", "approve-external"}
     assert jobs["test"]["if"] == "${{ !cancelled() }}"
-    gate = "\n".join(str(s.get("run", "")) for s in jobs["test"]["steps"])
-    env = jobs["test"]["env"]
-    assert '"$result" = skipped' in gate and '"$ELECTRON_NEEDED" = false' in gate
-    runtime_list = re.search(r"runtime_jobs=\(([^)]*)\)", gate).group(1)
-    electron_list = re.search(r"electron_jobs=\(([^)]*)\)", gate).group(1)
-    # Every job's result is read, and lands in exactly one list.
-    read = {re.search(r"needs\.([a-z-]+)\.result", value).group(1): name
-            for name, value in env.items() if value.endswith(".result }}") and name != "CHANGES_RESULT"}
-    assert set(read) == set(jobs["test"]["needs"]) - {"changes"}
-    for job, var in read.items():
-        expected, other = (electron_list, runtime_list) if job in ELECTRON_JOBS else (runtime_list, electron_list)
-        assert f'"${var}"' in expected and f'"${var}"' not in other, job
-    electron_steps = {s["name"] for s in jobs["test-electron"]["steps"] if "name" in s}
-    assert {
-        "Frontend unit tests", "Electron typecheck, tests and production contract",
-        "Snap artifact repair regression",
-    } <= electron_steps
-    smoke_steps = {s["name"] for s in jobs["electron-smokes"]["steps"] if "name" in s}
-    assert {"Install Playwright chromium", "Electron renderer workflow smokes"} <= smoke_steps
-    # the crawler is sharded; every shard must be run exactly once
-    crawler = jobs["ui-crawler"]
-    shards = crawler["strategy"]["matrix"]["shard"]
-    assert sorted(shards) == list(range(1, len(shards) + 1))
-    assert f"/{len(shards)}" in crawler["name"]
-    crawl_env = next(s["env"] for s in crawler["steps"] if s.get("name") == "Crawl every button")
-    assert crawl_env["VOICESTUDIO_CRAWL_SHARD"] == "${{ matrix.shard }}/" + str(len(shards))
-    # nothing Electron-only stays behind in the Python job
-    assert not electron_steps & {s.get("name") for s in jobs["test-python"]["steps"]} - {
-        "Setup Node 22", "Setup Bun", "System deps (ffmpeg and squashfs-tools)",
-        "Cache bun deps", "Install Electron deps",
-    }
 
 
-def test_required_check_names_are_unchanged():
-    names = {j["name"] for j in WORKFLOW["jobs"].values()}
-    assert {"Tests (backend + frontend)", "Linux native package",
-            "Electron installer contracts"} <= names
-    assert any(n.startswith("UI crawler (") for n in names)
-    assert any(n.startswith("Desktop UI (") for n in names)
+def test_the_required_check_name_is_unchanged():
+    assert WORKFLOW["jobs"]["test"]["name"] == "Tests (backend + frontend)"
 
 
 # --- security.yml: skip the code scanners for docs/mobile-only pull requests ------------
@@ -316,16 +282,16 @@ SECURITY = yaml.safe_load((ROOT / ".github/workflows/security.yml").read_text(en
 
 
 def test_security_code_scanners_skip_docs_only_prs_but_the_secret_scan_never_does():
-    jobs = SECURITY["jobs"]
-    assert "needs" not in jobs["secrets"] and "if" not in jobs["secrets"]
-    for name in ("codeql", "bandit", "dependencies"):
-        assert jobs[name]["needs"] == "changes", name
-        condition = jobs[name]["if"]
-        assert "!cancelled()" in condition and "outputs.code != 'false'" in condition, name
+    steps = SECURITY["jobs"]["scan"]["steps"]
+    secret = next(s for s in steps if s.get("name") == "gitleaks")
+    assert "if" not in secret and steps.index(secret) == 1, "the secret scan runs first and always"
+    for name in ("Initialize CodeQL", "Run bandit", "pip-audit (Python)", "bun audit (Electron)"):
+        condition = next(s for s in steps if s.get("name") == name)["if"]
+        assert "!cancelled()" in condition and "steps.detect.outputs.code != 'false'" in condition, name
 
 
 def _security_detect(rows, tmp_path, event="pull_request"):
-    script = next(step["run"] for step in SECURITY["jobs"]["changes"]["steps"] if step.get("id") == "detect")
+    script = next(step["run"] for step in SECURITY["jobs"]["scan"]["steps"] if step.get("id") == "detect")
     gh = tmp_path / "gh"
     gh.write_text("#!/bin/sh\nprintf '%s\\n' \"$FAKE_ROWS\"\n", encoding="utf-8")
     gh.chmod(0o755)

@@ -95,22 +95,16 @@ def test_direct_construction_rejects_intel_mac(monkeypatch, mock_settings_store)
         _backend_cls()()
 
 
-def test_ci_installs_pockettts_only_on_backend_supported_legs():
+def test_ci_installs_pockettts_before_the_smoke_suite():
     from pathlib import Path
 
     workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml").read_text(
         "utf-8"
     )
-    # What must hold is that the pockettts extra is installed ONLY on the
-    # backend-supported legs — not how the sync is invoked. Pinning the exact
-    # command made an unrelated CI hardening change (routing every sync through
-    # scripts/uv-sync-retry.sh) look like a broken Intel-Mac contract.
-    assert re.search(
-        r"if: (steps\.pass\.outputs\.hit != 'true' && )?matrix\.backend_supported\n        run: .*--extra pockettts", workflow
-    ), "the pockettts extra must be installed only on backend_supported legs"
-    assert re.search(
-        r"if: (steps\.pass\.outputs\.hit != 'true' && )?matrix\.backend_supported\n        run: uv run .*pytest tests/smoke/", workflow
-    ), "the smoke suite must run only on backend_supported legs"
+    # Every desktop leg is a supported backend host, so each proves the extra resolves.
+    install = re.search(r"run: .*--extra pockettts", workflow)
+    smoke = re.search(r"run: uv run .*pytest tests/smoke/", workflow)
+    assert install and smoke and install.start() < smoke.start()
     assert "HF_HUB_CACHE: ${{ runner.temp }}/pockettts-empty-hf-cache" in workflow
 
 

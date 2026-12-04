@@ -51,7 +51,7 @@ def _crawler_harness() -> set[str]:
     the workflow and electron/package.json so a renamed entry point cannot drop out.
     """
     ci = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
-    script = re.search(r"^\s*node (electron/tests/ui-crawler\.mjs)\s*$", ci, re.M).group(1)
+    script = re.search(r"^\s*node (electron/tests/ui-crawler\.mjs)(?: \|\| status=1)?\s*$", ci, re.M).group(1)
     smoke = json.loads((ROOT / "electron/package.json").read_text(encoding="utf-8"))["scripts"]["smoke:server"]
     config = "electron/" + re.search(r"--config (\S+)", smoke).group(1)
     assert "smoke:server" in ci
@@ -169,31 +169,39 @@ def test_only_an_explicit_successful_skip_can_satisfy_the_required_check():
     assert gate["name"] == "Tests (backend + frontend)"
     script = gate["steps"][0]["run"]
     env = _skipped_gate_env(gate)
-    assert {"PYTHON", "ELECTRON", "SMOKES", "RELEASE_SMOKE"} <= set(env)
+    assert {"PYTHON", "ELECTRON", "BROWSER", "DESKTOP"} <= set(env)
     assert subprocess.run(["bash", "-eu", "-c", script], env=env, capture_output=True).returncode == 0
     for override in ({"CHANGES_RESULT": "failure"}, {"RUNTIME_NEEDED": ""}, {"PYTHON": "failure"},
-                     {"RELEASE_SMOKE": "failure"}):
+                     {"DESKTOP": "failure"}):
         assert subprocess.run(["bash", "-eu", "-c", script], env=env | override, capture_output=True).returncode != 0
 
 
-@pytest.mark.parametrize("filename", ["ci.yml", "mobile.yml", "security.yml", "install-smoke.yml", "cosyvoice-dependencies.yml"])
+@pytest.mark.parametrize("filename", ["ci.yml", "install-smoke.yml", "cosyvoice-dependencies.yml"])
 def test_all_workflows_share_the_conservative_runtime_classifier(filename):
     workflow = yaml.load((ROOT / ".github/workflows" / filename).read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
     jobs = workflow["jobs"]
     assert jobs["changes"]["outputs"]["runtime"] == "${{ steps.scope.outputs.runtime }}"
     assert any(step.get("run") == "python3 .github/scripts/ci_scope.py" for step in jobs["changes"]["steps"])
-    names = {"ci.yml": ["installer", "test-python", "smoke-matrix", "test-electron", "electron-smokes", "ui-crawler",
-                        "linux-native-package", "electron-ui", "release-smoke"],
-             "mobile.yml": ["android", "android-inference", "android-screenshots"],
-             "security.yml": ["codeql", "bandit", "dependencies"],
+    names = {"ci.yml": ["test-python", "test-electron", "browser-tests", "desktop"],
              "install-smoke.yml": ["install"], "cosyvoice-dependencies.yml": ["native-dependencies"]}
     for name in names[filename]:
         assert "needs.changes.outputs.runtime != 'false'" in jobs[name]["if"]
 
 
+@pytest.mark.parametrize("filename,job,step", [
+    ("mobile.yml", "android", "Build, unit tests, lint"),
+    ("security.yml", "scan", "Run bandit"),
+])
+def test_single_job_workflows_gate_their_steps_on_the_classifier(filename, job, step):
+    workflow = yaml.load((ROOT / ".github/workflows" / filename).read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+    steps = workflow["jobs"][job]["steps"]
+    assert any(s.get("run") == "python3 .github/scripts/ci_scope.py" and s.get("id") == "scope" for s in steps)
+    assert "steps.scope.outputs.runtime != 'false'" in next(s for s in steps if s.get("name") == step)["if"]
+
+
 def test_backend_smokes_run_despite_a_skipped_internal_approval():
     workflow = yaml.load((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
-    smoke = workflow["jobs"]["smoke-matrix"]
+    smoke = workflow["jobs"]["desktop"]
     assert smoke["needs"] == "changes"
     # An explicit status function avoids Actions' implicit success() propagating
     # the skipped approve-external ancestor through an otherwise successful job.
