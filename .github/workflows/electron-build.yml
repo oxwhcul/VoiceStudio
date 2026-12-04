@@ -40,13 +40,7 @@ jobs:
             flags: --win --x64
             gguf_platform: windows-x86_64
             local_runtime: true
-          - runner: macos-15
-            platform: darwin
-            arch: arm64
-            target: aarch64-apple-darwin
-            flags: --mac --arm64
-            gguf_platform: darwin-arm64
-            local_runtime: true
+          # macOS is paused (no darwin-arm64 installer).
     defaults:
       run:
         shell: bash

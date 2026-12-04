@@ -984,7 +984,8 @@ jobs:
   macos:
     name: macOS
     needs: approve-external
-    if: ${{ !cancelled() && needs.approve-external.result != 'failure' && github.event_name != 'schedule' }}
+    # macOS is paused: revert the commit that added this to bring it back.
+    if: ${{ false && !cancelled() && needs.approve-external.result != 'failure' && github.event_name != 'schedule' }}
     runs-on: macos-15
     timeout-minutes: 120
     permissions:
