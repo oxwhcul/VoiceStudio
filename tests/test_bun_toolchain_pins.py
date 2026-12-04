@@ -96,6 +96,7 @@ def test_workspace_manifests_agree_on_shared_dependency_ranges():
 def test_ci_runs_the_frontend_node_tests():
     """`bun run test:frontend` ran in no workflow, so its suites rotted unseen."""
     ci = yaml.safe_load((_WORKFLOWS / "ci.yml").read_text(encoding="utf-8"))
-    runs = [str(step.get("run", "")) for step in ci["jobs"]["linux"]["steps"]]
+    runs = [str(step.get("run", "")) for step in ci["jobs"]["windows"]["steps"]
+            if step.get("shell") == "wslbash {0}"]
     assert any("bun run test:frontend" in run for run in runs)
     assert "test:frontend" in _PACKAGE["scripts"]

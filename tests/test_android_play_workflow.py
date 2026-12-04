@@ -118,6 +118,6 @@ def test_gradle_signs_release_only_with_the_upload_key_and_parses_beta_versions(
 
 
 def test_mobile_ci_configures_a_beta_version():
-    steps = load(ROOT / ".github/workflows/ci.yml")["jobs"]["linux"]["steps"]
-    step = next(step for step in steps if step.get("name") == "Beta version configures")
+    steps = load(ROOT / ".github/workflows/ci.yml")["jobs"]["windows"]["steps"]
+    step = next(step for step in steps if step.get("name") == "Beta version configures (Linux)")
     assert "-beta.1" in step["run"] and ":app:printAppVersion" in step["run"]

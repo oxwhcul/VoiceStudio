@@ -193,7 +193,7 @@ def _api(signed_ids, labels=()):
     return answer
 
 
-@pytest.mark.parametrize("job", ["linux", "macos", "windows"])
+@pytest.mark.parametrize("job", ["windows", "macos"])
 def test_every_ci_job_uses_the_conservative_runtime_classifier(job):
     workflow = yaml.load((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
     steps = workflow["jobs"][job]["steps"]

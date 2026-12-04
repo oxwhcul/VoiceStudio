@@ -1,4 +1,4 @@
-"""ci.yml runs one VM per operating system; path filters live in ci_areas.py."""
+"""ci.yml runs on one Windows VM, with the Linux checks in WSL; macOS is paused."""
 from __future__ import annotations
 
 import importlib.util
@@ -15,21 +15,23 @@ areas = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(areas)
 
 
-def test_one_job_per_operating_system():
+def test_one_windows_vm_runs_everything_but_the_paused_macos():
     # approve-external only gets a runner for pull requests from forks.
-    assert {name: job["runs-on"] for name, job in JOBS.items() if name != "approve-external"} == {
-        "linux": "ubuntu-22.04", "macos": "macos-15", "windows": "windows-2022"}
+    assert {name for name in JOBS if name != "approve-external"} == {"windows", "macos"}
+    assert JOBS["windows"]["runs-on"] == "windows-2025"
+    assert JOBS["macos"]["if"].startswith("${{ false &&")
 
 
-def test_only_linux_runs_on_the_schedule_and_may_write_security_results():
-    assert JOBS["linux"]["permissions"]["security-events"] == "write"
-    assert "schedule" not in JOBS["linux"]["if"]
-    for name in ("macos", "windows"):
-        assert "security-events" not in JOBS[name]["permissions"]
-        assert "github.event_name != 'schedule'" in JOBS[name]["if"]
+def test_the_schedule_runs_the_security_scans_only():
+    job = JOBS["windows"]
+    assert job["permissions"]["security-events"] == "write"
+    assert "schedule" not in job["if"]
+    names = [step.get("name", "") for step in job["steps"]]
+    for step in job["steps"][names.index("bun audit (Electron)") + 1:]:
+        assert "github.event_name != 'schedule'" in step["if"], step
 
 
-@pytest.mark.parametrize("job", ["linux", "macos", "windows"])
+@pytest.mark.parametrize("job", ["windows", "macos"])
 def test_a_failed_step_does_not_hide_later_results(job):
     for step in JOBS[job]["steps"][1:]:
         assert step["if"].startswith(("${{ !cancelled()", "${{ always()", "${{ failure()")), step
@@ -53,3 +55,13 @@ def test_selection_is_conservative():
     assert unknown["mobile"] and not unknown["cosyvoice"], "cosyvoice runs on pull requests only"
     assert not any(areas.select("push", ["backend/other.py"]).values())
     assert areas.select("pull_request", ["mobile/x"])["mobile"]
+
+
+def test_wsl_steps_wait_for_wsl_and_receive_their_variables():
+    job = JOBS["windows"]
+    forwarded = {name.split("/")[0] for name in job["env"]["WSLENV"].split(":")}
+    wsl = [step for step in job["steps"] if step.get("shell") == "wslbash {0}"]
+    assert wsl
+    for step in wsl:
+        assert "steps.wsl.outcome == 'success'" in step["if"], step
+        assert set(step.get("env", {})) <= forwarded, step

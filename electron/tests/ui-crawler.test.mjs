@@ -10,7 +10,7 @@ const dir = dirname(fileURLToPath(import.meta.url));
 const crawler = readFileSync(join(dir, 'ui-crawler.mjs'), 'utf8');
 const ci = readFileSync(join(dir, '../../.github/workflows/ci.yml'), 'utf8');
 
-const job = ci.match(/\n {2}linux:\n([\s\S]*?)\n {2}macos:\n/)[1];
+const job = ci.match(/\n {2}windows:\n([\s\S]*?)\n {2}macos:\n/)[1];
 
 test('CI crawls every fault mode, split only by route shard', () => {
   // The crawler runs the modes concurrently itself. A mode x shard matrix queued twelve jobs per
