@@ -36,13 +36,14 @@ def test_the_schedule_runs_the_security_scans_only():
         assert "github.event_name != 'schedule'" in step["if"], step
 
 
-def test_the_linux_side_runs_beside_the_windows_checks():
+def test_the_linux_side_runs_after_the_windows_checks():
     steps = JOBS["windows"]["steps"]
     linux = next(i for i, step in enumerate(steps) if step.get("id") == "linux")
-    assert steps[linux]["background"] == "true"
+    assert "background" not in steps[linux]
     assert steps[linux]["uses"] == "./.github/actions/linux-checks"
-    wait = next(i for i, step in enumerate(steps) if step.get("wait") == "linux")
-    assert wait > linux + 1
+    # Only the memory report follows it, and a Windows failure does not skip it.
+    assert [step.get("cancel") or step.get("name") for step in steps[linux + 1:]] == ["memory", "Report peak memory use"]
+    assert steps[linux]["if"] == "${{ !cancelled() }}"
 
 
 def test_android_is_paused():

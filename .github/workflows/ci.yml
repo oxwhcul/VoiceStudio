@@ -1,7 +1,9 @@
 # One Windows VM runs every check for a push or pull request. The Linux checks run
-# in Ubuntu 22.04 under WSL 2 (.github/actions/linux-checks) as a background step,
-# beside CodeQL and the Windows checks. macOS and Android are paused: Android
-# comes back by passing `mobile: ${{ steps.areas.outputs.mobile }}` to that step. Path-filtered parts are selected by .github/scripts/ci_areas.py.
+# in Ubuntu 22.04 under WSL 2 (.github/actions/linux-checks), after CodeQL and the
+# Windows checks, so the two sides never compete for the machine. macOS and Android
+# are paused: Android comes back by passing
+# `mobile: ${{ steps.areas.outputs.mobile }}` to that step. Path-filtered parts are
+# selected by .github/scripts/ci_areas.py.
 # Every step is guarded with !cancelled(), so one failure does not hide later
 # results. The weekly schedule runs the security scans only.
 # The omnivoice-tts runtime build stays in build-omnivoice-tts.yml: it needs a
@@ -162,19 +164,6 @@ jobs:
             "$free,$wsl,$disk,$work" | Add-Content "$env:RUNNER_TEMP\memory.csv"
             Start-Sleep 15
           }
-      - name: Linux checks
-        id: linux
-        background: true
-        uses: ./.github/actions/linux-checks
-        with:
-          runtime: ${{ steps.scope.outputs.runtime }}
-          electron: ${{ steps.electron.outputs.electron }}
-          code: ${{ steps.detect.outputs.code }}
-          mobile: 'false'
-          install: ${{ steps.areas.outputs.install }}
-          cosyvoice: ${{ steps.areas.outputs.cosyvoice }}
-          rocm: ${{ steps.areas.outputs.rocm }}
-          token: ${{ github.token }}
       - name: Initialize CodeQL
         id: sec_codeql
         if: ${{ !cancelled() && steps.detect.outputs.code != 'false' && steps.scope.outputs.runtime != 'false' }}
@@ -519,7 +508,19 @@ jobs:
           if (-not $entry) { throw 'Electron NSIS product not registered' }
           & ./scripts/install.ps1 -Uninstall -Silent
           if (Get-ItemProperty $keys -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -match '^VoiceStudio(?: \d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?)?$' -and $_.UninstallString -match 'Uninstall VoiceStudio.exe' }) { throw 'Electron remains registered after uninstall' }
-      - wait: linux
+      - name: Linux checks
+        id: linux
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/linux-checks
+        with:
+          runtime: ${{ steps.scope.outputs.runtime }}
+          electron: ${{ steps.electron.outputs.electron }}
+          code: ${{ steps.detect.outputs.code }}
+          mobile: 'false'
+          install: ${{ steps.areas.outputs.install }}
+          cosyvoice: ${{ steps.areas.outputs.cosyvoice }}
+          rocm: ${{ steps.areas.outputs.rocm }}
+          token: ${{ github.token }}
       - cancel: memory
       - name: Report peak memory use
         if: ${{ always() }}

@@ -37,7 +37,7 @@ runs:
       run: |
         $ErrorActionPreference = 'Stop'
         $PSNativeCommandUseErrorActionPreference = $true
-        Set-Content "$env:USERPROFILE\.wslconfig" "[wsl2]`nmemory=8GB`nswap=8GB`nswapFile=D:\\wsl\\swap.vhdx`nlocalhostForwarding=false`n[experimental]`nautoMemoryReclaim=gradual"
+        Set-Content "$env:USERPROFILE\.wslconfig" "[wsl2]`nmemory=12GB`nswap=8GB`nswapFile=D:\\wsl\\swap.vhdx`nlocalhostForwarding=false`n[experimental]`nautoMemoryReclaim=gradual"
         New-Item -ItemType Directory -Force D:\wsl | Out-Null
         wsl --install Ubuntu-22.04 --location D:\wsl\ubuntu --no-launch --web-download
         wsl -d Ubuntu-22.04 -u root -e bash -c "set -o pipefail; tr -d '\r' < .github/scripts/wsl/setup.sh | bash"
