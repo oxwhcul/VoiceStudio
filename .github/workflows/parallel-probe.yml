@@ -1,0 +1,32 @@
+# Throwaway: can a composite action run as a background step? Never merged.
+name: Parallel probe
+on:
+  push:
+    branches: [ci/parallel-probe]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: sampler
+        background: true
+        shell: pwsh
+        run: while ($true) { "tick" | Add-Content "$env:RUNNER_TEMP\ticks.txt"; Start-Sleep 5 }
+      - id: linux
+        background: true
+        uses: ./.github/actions/probe
+        with:
+          flag: 'true'
+      - shell: bash
+        run: date -u +foreground-%T
+      - wait: linux
+      - if: ${{ !cancelled() }}
+        shell: bash
+        run: date -u +after-wait-%T
+      - cancel: sampler
+      - if: ${{ !cancelled() }}
+        shell: pwsh
+        run: (Get-Content "$env:RUNNER_TEMP\ticks.txt").Count

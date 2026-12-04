@@ -1,0 +1,21 @@
+name: probe
+description: throwaway
+inputs:
+  flag: {description: x, required: true}
+runs:
+  using: composite
+  steps:
+    - shell: pwsh
+      run: |
+        New-Item -ItemType Directory -Force C:\probe-shell | Out-Null
+        Set-Content C:\probe-shell\myshell.cmd '@bash -eo pipefail "%~1"'
+        Add-Content $env:GITHUB_PATH C:\probe-shell
+    - if: ${{ !cancelled() && inputs.flag == 'true' }}
+      shell: myshell {0}
+      run: |
+        echo "custom shell works"; sleep 40; date -u +bg-done-%T
+    - shell: bash
+      run: exit 3
+    - if: ${{ !cancelled() }}
+      shell: bash
+      run: echo "step after a failure still runs"
