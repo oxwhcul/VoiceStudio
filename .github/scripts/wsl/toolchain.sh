@@ -19,4 +19,8 @@ node=node-v22.23.5-linux-x64
 curl -fsSLO "https://nodejs.org/dist/v22.23.5/$node.tar.xz"
 echo "cdeb8670a0c81f51b4dc4ac61919f9b1ad917b304bf8221eb939570663d240f8  $node.tar.xz" | sha256sum -c -
 tar -xJf "$node.tar.xz" && mv "$node" "$HOME/node" && rm "$node.tar.xz"
+leaks=gitleaks_8.24.3_linux_x64.tar.gz
+curl -fsSLO "https://github.com/gitleaks/gitleaks/releases/download/v8.24.3/$leaks"
+echo "9991e0b2903da4c8f6122b5c3186448b927a5da4deef1fe45271c3793f4ee29c  $leaks" | sha256sum -c -
+mkdir -p "$HOME/.local/bin" && tar -xzf "$leaks" -C "$HOME/.local/bin" gitleaks && rm "$leaks"
 curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --target x86_64-unknown-linux-gnu

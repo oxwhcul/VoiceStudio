@@ -37,8 +37,9 @@ runs:
       run: |
         $ErrorActionPreference = 'Stop'
         $PSNativeCommandUseErrorActionPreference = $true
-        Set-Content "$env:USERPROFILE\.wslconfig" "[wsl2]`nmemory=8GB`nswap=8GB`nlocalhostForwarding=false`n[experimental]`nautoMemoryReclaim=gradual"
-        wsl --install Ubuntu-22.04 --no-launch --web-download
+        Set-Content "$env:USERPROFILE\.wslconfig" "[wsl2]`nmemory=8GB`nswap=8GB`nswapFile=D:\\wsl\\swap.vhdx`nlocalhostForwarding=false`n[experimental]`nautoMemoryReclaim=gradual"
+        New-Item -ItemType Directory -Force D:\wsl | Out-Null
+        wsl --install Ubuntu-22.04 --location D:\wsl\ubuntu --no-launch --web-download
         wsl -d Ubuntu-22.04 -u root -e bash -c "set -o pipefail; tr -d '\r' < .github/scripts/wsl/setup.sh | bash"
         # Restart so that /etc/wsl.conf applies.
         wsl --shutdown
@@ -46,6 +47,18 @@ runs:
         New-Item -ItemType Directory -Force C:\wsl-shell | Out-Null
         Set-Content C:\wsl-shell\wslbash.cmd '@wsl.exe -d Ubuntu-22.04 -u runner -e /usr/local/bin/gha-step "%~1"'
         Add-Content $env:GITHUB_PATH C:\wsl-shell
+    - name: gitleaks
+      if: ${{ !cancelled() && steps.wsl.outcome == 'success' }}
+      shell: wslbash {0}
+      env:
+        BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+      run: |
+        # Pushes and pull requests scan their own commits; anything else, all history.
+        if [[ "$BASE" =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+          gitleaks git --redact --verbose --log-opts="$BASE..HEAD" .
+        else
+          gitleaks git --redact --verbose .
+        fi
     - name: Run bandit
       id: sec_bandit
       if: ${{ !cancelled() && inputs.code != 'false' && inputs.runtime != 'false' && steps.wsl.outcome == 'success' }}

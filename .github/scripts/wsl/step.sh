@@ -7,6 +7,8 @@ script=$(wslpath -u "$1")
 export HOST_WORKSPACE="$GITHUB_WORKSPACE"
 export GITHUB_WORKSPACE="$HOME/work"
 rel=$(realpath --relative-to="$HOST_WORKSPACE" "$PWD")
+# Without a locale Python falls back to ASCII for standard input.
+export LANG=C.UTF-8 LC_ALL=C.UTF-8
 export RUNNER_OS=Linux RUNNER_ARCH=X64 RUNNER_TEMP=/tmp/runner CI=true
 export ANDROID_HOME="$HOME/android" ANDROID_SDK_ROOT="$HOME/android"
 export JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64
