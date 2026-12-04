@@ -16,17 +16,17 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "cli_install_smoke.py"
-WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
+WORKFLOW = ROOT / ".github" / "actions" / "linux-checks" / "action.yml"
 
 
 def _workflow() -> dict:
-    """The parsed workflow, with `on:` normalised (YAML 1.1 reads it as `True`)."""
+    """The parsed Linux-checks action."""
     data = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
-    return {**data, "on": data.get("on", data.get(True))}
+    return data
 
 
 def _step() -> dict:
-    steps = _workflow()["jobs"]["linux"]["steps"]
+    steps = _workflow()["runs"]["steps"]
     step = next((item for item in steps if "cli_install_smoke.py" in str(item.get("run", ""))), None)
     assert step is not None, "no CI step runs scripts/cli_install_smoke.py"
     return step
@@ -40,12 +40,9 @@ def _script():
     return module
 
 
-def test_the_install_smoke_runs_the_cli_smoke_on_the_posix_jobs():
-    # The step replaces a POSIX launcher, so it must not exist in the Windows job.
-    jobs = _workflow()["jobs"]
-    present = {name for name, job in jobs.items()
-               if any("cli_install_smoke.py" in str(step.get("run", "")) for step in job["steps"])}
-    assert present == {"linux", "macos"}
+def test_the_install_smoke_runs_the_cli_smoke_inside_linux():
+    # The step replaces a POSIX launcher, so on the Windows VM it must run in WSL.
+    assert _step()["shell"] == "wslbash {0}"
 
 
 def test_the_install_checks_are_selected_for_the_files_the_step_reads():

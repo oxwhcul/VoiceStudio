@@ -1,9 +1,11 @@
-# One VM per operating system runs every check for a push or pull request.
-# Linux: security scans, Python, Electron, browser and desktop tests, Android.
-# macOS and Windows: desktop tests, packaging and backend smokes.
-# Path-filtered parts are selected by .github/scripts/ci_areas.py. Every step is
-# guarded with !cancelled(), so one failure does not hide the later results.
-# The weekly schedule runs the security scans only.
+# One Windows VM runs every check for a push or pull request. The Linux checks run
+# in Ubuntu 22.04 under WSL 2 (.github/actions/linux-checks), after CodeQL and the
+# Windows checks, so the two sides never compete for the machine. macOS and Android
+# are paused: Android comes back by passing
+# `mobile: ${{ steps.areas.outputs.mobile }}` to that step. Path-filtered parts are
+# selected by .github/scripts/ci_areas.py.
+# Every step is guarded with !cancelled(), so one failure does not hide later
+# results. The weekly schedule runs the security scans only.
 # The omnivoice-tts runtime build stays in build-omnivoice-tts.yml: it needs a
 # newer Ubuntu than the one the desktop package must be built on.
 name: CI
@@ -38,12 +40,12 @@ jobs:
     environment: external-pr
     steps:
       - run: echo "Approved by a maintainer"
-  linux:
-    name: Linux
+  windows:
+    name: Windows and Linux
     needs: approve-external
     if: ${{ !cancelled() && needs.approve-external.result != 'failure' }}
-    runs-on: ubuntu-22.04
-    timeout-minutes: 330
+    runs-on: windows-2025
+    timeout-minutes: 355
     permissions:
       contents: read
       pull-requests: read
@@ -51,6 +53,8 @@ jobs:
     env:
       UV_HTTP_TIMEOUT: '120'
       UV_HTTP_RETRIES: '5'
+      WSL_UTF8: '1'
+      WSLENV: CI:GITHUB_ACTIONS:GITHUB_EVENT_NAME:GITHUB_REPOSITORY:GITHUB_SHA:GITHUB_REF:GITHUB_RUN_ID:GITHUB_RUN_ATTEMPT:BASE:GITHUB_OUTPUT/p:GITHUB_WORKSPACE/p:GH_TOKEN:UV_HTTP_TIMEOUT:UV_HTTP_RETRIES:HF_HUB_OFFLINE:HF_HUB_CACHE:PYTHONPATH:PYTHONUTF8:VOICESTUDIO_RUST_TARGET:VOICESTUDIO_UPDATE_CHANNEL:CSC_IDENTITY_AUTO_DISCOVERY:CSC_FOR_PULL_REQUEST:OMNIVOICE_PORT:VOICESTUDIO_UI_URL
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -123,11 +127,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 .github/scripts/ci_areas.py
-      - name: gitleaks
-        if: ${{ !cancelled() }}
-        uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - id: detect
         if: ${{ !cancelled() }}
         env:
@@ -152,6 +151,19 @@ jobs:
           fi
           echo "code=$code" >> "$GITHUB_OUTPUT"
           echo "code jobs: $code"
+      - name: Record memory and disk use
+        id: memory
+        background: true
+        shell: pwsh
+        run: |
+          while ($true) {
+            $free = [math]::Round((Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory / 1MB, 1)
+            $wsl = [math]::Round((Get-Process vmmem* -ErrorAction SilentlyContinue | Measure-Object WorkingSet64 -Sum).Sum / 1GB, 1)
+            $disk = [math]::Round((Get-PSDrive C).Free / 1GB, 1)
+            $work = [math]::Round((Get-PSDrive D).Free / 1GB, 1)
+            "$free,$wsl,$disk,$work" | Add-Content "$env:RUNNER_TEMP\memory.csv"
+            Start-Sleep 15
+          }
       - name: Initialize CodeQL
         id: sec_codeql
         if: ${{ !cancelled() && steps.detect.outputs.code != 'false' && steps.scope.outputs.runtime != 'false' }}
@@ -174,57 +186,6 @@ jobs:
       - name: Analyze
         if: ${{ !cancelled() && steps.detect.outputs.code != 'false' && steps.scope.outputs.runtime != 'false' && steps.sec_codeql.outcome == 'success' }}
         uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
-      - name: Setup Python 3.11
-        if: ${{ !cancelled() }}
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: '3.11'
-      - name: Run bandit
-        id: sec_bandit
-        if: ${{ !cancelled() && steps.detect.outputs.code != 'false' && steps.scope.outputs.runtime != 'false' }}
-        continue-on-error: true
-        run: |
-          # Pinned deliberately: `pipx run` resolves the analyser from PyPI at run
-          # time, so an unpinned spec lets a newer (or compromised) bandit release
-          # change the findings silently, or execute in a job that holds
-          # security-events: write. Bump the pin in a reviewed PR.
-          pipx run --spec 'bandit[sarif]==1.9.4' bandit -r backend/ -ll -ii -f sarif -o bandit.sarif
-      - name: Upload bandit SARIF
-        if: ${{ always() && steps.sec_bandit.outcome != 'skipped' }}
-        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
-        with:
-          sarif_file: bandit.sarif
-          category: bandit
-        continue-on-error: true
-      - name: Install uv
-        if: ${{ !cancelled() }}
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
-        with:
-          enable-cache: 'true'
-          cache-dependency-glob: uv.lock
-          version: 0.12.13
-      - name: pip-audit (Python)
-        if: ${{ !cancelled() && steps.detect.outputs.code != 'false' && steps.scope.outputs.runtime != 'false' }}
-        continue-on-error: true
-        run: |
-          bash scripts/uv-sync-retry.sh
-          uv run --with pip-audit pip-audit
-      - name: Setup Bun
-        if: ${{ !cancelled() }}
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: 1.4.2
-      - name: bun audit (Electron)
-        if: ${{ !cancelled() && steps.detect.outputs.code != 'false' && steps.scope.outputs.runtime != 'false' }}
-        continue-on-error: true
-        run: |
-          bun install --frozen-lockfile
-          bun audit
-      - name: Free disk space
-        if: ${{ !cancelled() && github.event_name != 'schedule' }}
-        run: |-
-          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/local/lib/heapdump
-          df -h /
       - name: Setup Node 22
         if: ${{ !cancelled() && github.event_name != 'schedule' }}
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -233,24 +194,77 @@ jobs:
         env:
           UV_HTTP_TIMEOUT: '120'
           UV_HTTP_RETRIES: '5'
-      - name: System deps (ffmpeg and squashfs-tools)
-        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' }}
-        uses: awalsh128/cache-apt-pkgs-action@009d70260b0f2e115cfa77447f8bd04c8e797064 # v2.0.0
-        with:
-          packages: ffmpeg squashfs-tools
-          version: '1.0'
-        env:
-          UV_HTTP_TIMEOUT: '120'
-          UV_HTTP_RETRIES: '5'
-      - name: Install Python deps
-        id: py_deps
-        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' }}
-        env:
-          UV_HTTP_TIMEOUT: '120'
-          UV_HTTP_RETRIES: '5'
-        run: bash scripts/uv-sync-retry.sh --all-extras
-      - name: Cache bun deps
+      - name: Setup Bun
         if: ${{ !cancelled() && github.event_name != 'schedule' }}
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.2
+        env:
+          UV_HTTP_TIMEOUT: '120'
+          UV_HTTP_RETRIES: '5'
+      - name: Setup Python 3.11
+        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' }}
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.11'
+        env:
+          UV_HTTP_TIMEOUT: '120'
+          UV_HTTP_RETRIES: '5'
+      - name: Install uv
+        if: ${{ !cancelled() && github.event_name != 'schedule' }}
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: 0.12.13
+          enable-cache: 'true'
+          cache-dependency-glob: uv.lock
+        env:
+          UV_HTTP_TIMEOUT: '120'
+          UV_HTTP_RETRIES: '5'
+      - name: System deps (Windows)
+        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' }}
+        env:
+          UV_HTTP_TIMEOUT: '120'
+          UV_HTTP_RETRIES: '5'
+        shell: bash
+        run: |
+          # The community chocolatey feed 50x's intermittently (broke PR runs on
+          # 2026-07-20 and 2026-07-28) — retry with backoff before failing.
+          #
+          # Test the OUTCOME, not choco's exit code. On 2026-07-28 the feed
+          # returned 503, choco reported "Unable to find package 'ffmpeg'" and
+          # "installed 0/0 packages" — and still exited 0. The `&& break` that
+          # was supposed to guard this fired on the first attempt, no retry ran,
+          # and the job died one line later on `ffmpeg: command not found`.
+          # A retry that trusts a lying exit code is not a retry.
+          for i in 1 2 3; do
+            choco install ffmpeg -y --no-progress || true
+            hash -r 2>/dev/null || true
+            if command -v ffmpeg >/dev/null 2>&1; then break; fi
+            # No backoff after the last attempt — there is no fourth try to
+            # wait for, and sleeping 90s only delays an already-doomed job.
+            if [ "$i" -eq 3 ]; then
+              echo "choco failed to produce ffmpeg after 3 attempts"
+              break
+            fi
+            echo "choco attempt $i did not produce ffmpeg — retrying in $((i * 30))s"
+            sleep $((i * 30))
+          done
+          # Chocolatey is one distribution channel, not the dependency. When
+          # its feed is down across every retry (2026-08-13: three attempts,
+          # three 'installed 0/1'), fall back to the static gyan.dev release
+          # build GitHub mirror — the same binary, no feed in the path.
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            echo "::warning::choco feed down — falling back to static ffmpeg build"
+            curl -fsSL --retry 3 -o /tmp/ffmpeg.zip \
+              https://github.com/GyanD/codexffmpeg/releases/download/7.1/ffmpeg-7.1-essentials_build.zip
+            unzip -q /tmp/ffmpeg.zip -d /tmp/ffmpeg
+            bindir=$(dirname "$(find /tmp/ffmpeg -name ffmpeg.exe | head -1)")
+            echo "$bindir" >> "$GITHUB_PATH"
+            export PATH="$bindir:$PATH"
+          fi
+          ffmpeg -version
+      - name: Cache bun deps
+        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' && steps.electron.outputs.electron != 'false' }}
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.bun/install/cache
@@ -260,182 +274,6 @@ jobs:
         env:
           UV_HTTP_TIMEOUT: '120'
           UV_HTTP_RETRIES: '5'
-      - name: Install Electron deps
-        id: bun_install
-        if: ${{ !cancelled() && github.event_name != 'schedule' }}
-        env:
-          UV_HTTP_TIMEOUT: '120'
-          UV_HTTP_RETRIES: '5'
-        run: bun install --frozen-lockfile
-      - name: Run pytest
-        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' }}
-        env:
-          UV_HTTP_TIMEOUT: '120'
-          UV_HTTP_RETRIES: '5'
-          HF_HUB_OFFLINE: '1'
-        run: uv run --no-sync pytest tests/ -q --tb=short -n 6
-      - name: Run pytest (backend/tests, isolated)
-        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' && steps.py_deps.outcome == 'success' }}
-        env:
-          UV_HTTP_TIMEOUT: '120'
-          UV_HTTP_RETRIES: '5'
-          HF_HUB_OFFLINE: '1'
-        run: uv run --no-sync pytest backend/tests/ -q --tb=short
-      - name: Mobile theme tokens match Electron
-        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' && steps.bun_install.outcome == 'success' }}
-        env:
-          UV_HTTP_TIMEOUT: '120'
-          UV_HTTP_RETRIES: '5'
-        run: bun --no-install scripts/export-mobile-tokens.ts --check
-      - name: Mobile maintainer cards match Electron
-        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' && steps.bun_install.outcome == 'success' }}
-        env:
-          UV_HTTP_TIMEOUT: '120'
-          UV_HTTP_RETRIES: '5'
-        run: bun --no-install scripts/export-mobile-contributors.ts --check
-      - name: System deps (ffmpeg and squashfs-tools)
-        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' && steps.electron.outputs.electron != 'false' }}
-        uses: awalsh128/cache-apt-pkgs-action@009d70260b0f2e115cfa77447f8bd04c8e797064 # v2.0.0
-        with:
-          packages: ffmpeg squashfs-tools
-          version: '1.0'
-      - name: Frontend unit tests
-        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' && steps.bun_install.outcome == 'success' && steps.electron.outputs.electron != 'false' }}
-        run: |
-          node --test electron/tests/node-version.test.mjs
-          bun run test:frontend
-      - name: Electron typecheck, tests and production contract
-        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' && steps.bun_install.outcome == 'success' && steps.electron.outputs.electron != 'false' }}
-        run: bun run check:electron
-      - name: Snap artifact repair regression
-        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' && steps.bun_install.outcome == 'success' && steps.electron.outputs.electron != 'false' }}
-        run: node --test electron/tests/snap-artifact-verification.test.mjs electron/tests/snap-launcher.test.mjs electron/tests/snap-store-packaging.test.mjs electron/tests/omnivoice-tts-bundle.test.mjs electron/tests/cli-bundle.test.mjs electron/tests/deb-scripts.test.mjs
-      - name: Shell installers and Worker routing
-        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' }}
-        working-directory: electron
-        run: |
-          sh -n ../scripts/install.sh && bash -n ../scripts/uninstall.sh
-          node --test tests/shell-installer.test.mjs tests/installer-worker.test.mjs
-      - name: PowerShell scripts parse
-        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' }}
-        shell: pwsh
-        run: |
-          $failed = $false
-          foreach ($file in git ls-files '*.ps1') {
-            $errors = $null
-            [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $file), [ref]$null, [ref]$errors) | Out-Null
-            foreach ($e in $errors) { Write-Host "::error file=$file,line=$($e.Extent.StartLineNumber)::$($e.Message)"; $failed = $true }
-          }
-          if ($failed) { exit 1 }
-      - name: PowerShell installer flows
-        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' }}
-        shell: pwsh
-        run: ./electron/tests/powershell-installer.ps1
-      - name: Ensure FFmpeg is available for audio fixtures
-        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' && steps.electron.outputs.electron != 'false' }}
-        run: ffmpeg -version >/dev/null 2>&1 || bash .github/scripts/apt-retry.sh install ffmpeg
-      - name: Install Playwright chromium
-        id: browser_browser
-        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' && steps.electron.outputs.electron != 'false' }}
-        run: |
-          bash .github/scripts/apt-retry.sh retry bunx playwright install-deps chromium
-          bash .github/scripts/apt-retry.sh retry bunx playwright install chromium
-      - name: Electron renderer workflow smokes
-        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' && steps.electron.outputs.electron != 'false' }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          export OMNIVOICE_PORT=3999
-          export VOICESTUDIO_UI_URL=http://localhost:3912
-          export PLAYWRIGHT_CHANNEL=chromium
-          # Smokes run with the Hugging Face hub offline, caching into a throwaway directory
-          # so neither the network nor the runner's real model cache is ever involved.
-          smoke_hub_cache=$(mktemp -d)
-          export HF_HUB_CACHE="$smoke_hub_cache" HF_HUB_OFFLINE=1
-          bun run --cwd electron smoke:server > /tmp/voicestudio-electron-smoke.log 2>&1 &
-          server_pid=$!
-          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
-          for _ in {1..60}; do
-            if curl --fail --silent --show-error "$VOICESTUDIO_UI_URL" >/dev/null; then
-              break
-            fi
-            sleep 0.25
-          done
-          curl --fail --silent --show-error "$VOICESTUDIO_UI_URL" >/dev/null || {
-            cat /tmp/voicestudio-electron-smoke.log
-            exit 1
-          }
-          # Every smoke must be classified (run here, or needs a backend/native app).
-          node --test electron/tests/smoke-inventory.test.mjs electron/tests/ui-crawler.test.mjs
-          # Runs every offline renderer smoke; it serves /api from a fake backend on $OMNIVOICE_PORT.
-          node electron/tests/run-renderer-smokes.mjs
-      - name: Crawl every button
-        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' && steps.electron.outputs.electron != 'false' && steps.browser_browser.outcome == 'success' }}
-        env:
-          OMNIVOICE_PORT: '3999'
-          VOICESTUDIO_UI_URL: http://localhost:3912
-        shell: bash
-        run: |
-          set -euo pipefail
-          bun run --cwd electron smoke:server > /tmp/voicestudio-crawler-server.log 2>&1 &
-          server_pid=$!
-          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
-          for _ in {1..60}; do
-            curl --fail --silent "$VOICESTUDIO_UI_URL" >/dev/null && break
-            sleep 0.25
-          done
-          curl --fail --silent --show-error "$VOICESTUDIO_UI_URL" >/dev/null || {
-            cat /tmp/voicestudio-crawler-server.log
-            exit 1
-          }
-          # One route set at a time; each already runs every fault mode concurrently.
-          status=0
-          for shard in 1 2 3; do
-            VOICESTUDIO_CRAWL_SHARD="$shard/3" \
-              node electron/tests/ui-crawler.mjs || status=1
-          done
-          exit "$status"
-      - if: ${{ !cancelled() && github.event_name != 'schedule' }}
-        uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
-        with:
-          targets: x86_64-unknown-linux-gnu
-        env:
-          UV_HTTP_TIMEOUT: '120'
-          UV_HTTP_RETRIES: '5'
-      - if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' && steps.electron.outputs.electron != 'false' }}
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: native/desktop-bridge -> target
-          key: desktop-x86_64-unknown-linux-gnu
-        env:
-          UV_HTTP_TIMEOUT: '120'
-          UV_HTTP_RETRIES: '5'
-      - name: System deps (Linux)
-        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' }}
-        uses: awalsh128/cache-apt-pkgs-action@009d70260b0f2e115cfa77447f8bd04c8e797064 # v2.0.0
-        with:
-          packages: ffmpeg libsndfile1
-          version: '1.0'
-        env:
-          UV_HTTP_TIMEOUT: '120'
-          UV_HTTP_RETRIES: '5'
-      - name: Linux native dependencies
-        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' && steps.electron.outputs.electron != 'false' }}
-        env:
-          UV_HTTP_TIMEOUT: '120'
-          UV_HTTP_RETRIES: '5'
-        run: |
-          bash .github/scripts/apt-retry.sh install libasound2-dev libxdo-dev libxtst-dev libx11-dev libxkbcommon-dev libwayland-dev libssl-dev pkg-config xvfb
-      - name: Bundle pinned uv for the host architecture
-        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' && steps.electron.outputs.electron != 'false' }}
-        env:
-          UV_HTTP_TIMEOUT: '120'
-          UV_HTTP_RETRIES: '5'
-          VOICESTUDIO_RUST_TARGET: x86_64-unknown-linux-gnu
-          VOICESTUDIO_UPDATE_CHANNEL: electron-stable-linux-x64
-          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-          CSC_FOR_PULL_REQUEST: 'true'
-        run: node electron/scripts/stage-bundled-uv.mjs
       - name: Cache Electron downloads
         if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' && steps.electron.outputs.electron != 'false' }}
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -447,27 +285,40 @@ jobs:
         env:
           UV_HTTP_TIMEOUT: '120'
           UV_HTTP_RETRIES: '5'
+      - name: Install locked dependencies
+        id: bun_install
+        if: ${{ !cancelled() && github.event_name != 'schedule' }}
+        env:
+          UV_HTTP_TIMEOUT: '120'
+          UV_HTTP_RETRIES: '5'
+        run: bun install --frozen-lockfile
+      - name: Main-process unit tests
+        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' && steps.bun_install.outcome == 'success' && steps.electron.outputs.electron != 'false' }}
+        env:
+          UV_HTTP_TIMEOUT: '120'
+          UV_HTTP_RETRIES: '5'
+        working-directory: electron
+        run: bunx --no-install vp test --run src/main
+      - name: Standalone CLI bundle
+        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' && steps.bun_install.outcome == 'success' && steps.electron.outputs.electron != 'false' }}
+        env:
+          UV_HTTP_TIMEOUT: '120'
+          UV_HTTP_RETRIES: '5'
+        run: node electron/tests/cli-bundle-smoke.mjs
       - name: Build Electron and the web UI
         id: desktop_build
         if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' && steps.bun_install.outcome == 'success' && steps.electron.outputs.electron != 'false' }}
         env:
           UV_HTTP_TIMEOUT: '120'
           UV_HTTP_RETRIES: '5'
-          VOICESTUDIO_RUST_TARGET: x86_64-unknown-linux-gnu
-          VOICESTUDIO_UPDATE_CHANNEL: electron-stable-linux-x64
+          VOICESTUDIO_RUST_TARGET: x86_64-pc-windows-msvc
+          VOICESTUDIO_UPDATE_CHANNEL: electron-stable-win32-x64
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
           CSC_FOR_PULL_REQUEST: 'true'
         shell: bash
         run: |
           bun run --cwd electron build
           bun run --cwd electron build:web
-      - name: Renderer bundle budget
-        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' && steps.desktop_build.outcome == 'success' && steps.electron.outputs.electron != 'false' }}
-        env:
-          UV_HTTP_TIMEOUT: '120'
-          UV_HTTP_RETRIES: '5'
-        continue-on-error: true
-        run: node scripts/bench/bundle.mjs --check
       - name: Download Electron binary
         id: desktop_electron-binary
         if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' && steps.desktop_build.outcome == 'success' && steps.electron.outputs.electron != 'false' }}
@@ -475,12 +326,6 @@ jobs:
           UV_HTTP_TIMEOUT: '120'
           UV_HTTP_RETRIES: '5'
         run: node electron/node_modules/electron/install.js
-      - name: Allow Electron sandbox (Linux)
-        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' && steps.electron.outputs.electron != 'false' }}
-        env:
-          UV_HTTP_TIMEOUT: '120'
-          UV_HTTP_RETRIES: '5'
-        run: sudo sysctl -e -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Desktop UI tests
         if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' && steps.desktop_electron-binary.outcome == 'success' && steps.electron.outputs.electron != 'false' }}
         env:
@@ -500,77 +345,12 @@ jobs:
         if: ${{ failure() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' && steps.electron.outputs.electron != 'false' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: desktop-ui-Linux
+          name: desktop-ui-Windows
           path: electron/test-results/
           if-no-files-found: ignore
         env:
           UV_HTTP_TIMEOUT: '120'
           UV_HTTP_RETRIES: '5'
-      - name: Verify relocation without build-time libraries
-        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' && steps.bun_install.outcome == 'success' && steps.electron.outputs.electron != 'false' }}
-        env:
-          UV_HTTP_TIMEOUT: '120'
-          UV_HTTP_RETRIES: '5'
-        run: node --test electron/tests/native-linux-libraries.test.mjs
-      - name: Build and validate real Linux native package
-        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' && steps.bun_install.outcome == 'success' && steps.electron.outputs.electron != 'false' }}
-        env:
-          UV_HTTP_TIMEOUT: '120'
-          UV_HTTP_RETRIES: '5'
-        shell: bash
-        run: |
-          cargo build --locked --release --manifest-path native/desktop-bridge/Cargo.toml
-          node electron/tests/native-linux-package.mjs
-      - name: Package the unpacked app
-        id: desktop_package
-        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' && steps.desktop_build.outcome == 'success' && steps.electron.outputs.electron != 'false' }}
-        env:
-          UV_HTTP_TIMEOUT: '120'
-          UV_HTTP_RETRIES: '5'
-          VOICESTUDIO_RUST_TARGET: x86_64-unknown-linux-gnu
-          VOICESTUDIO_UPDATE_CHANNEL: electron-stable-linux-x64
-          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-          CSC_FOR_PULL_REQUEST: 'true'
-        shell: bash
-        working-directory: electron
-        run: |
-          bun x electron-builder --config electron-builder.config.mjs --linux --x64 --dir --publish never
-          node tests/packaging-contract.mjs --artifact
-      - name: Bundled native code must run on the Snap base (glibc <= 2.35)
-        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' && steps.desktop_package.outcome == 'success' && steps.electron.outputs.electron != 'false' }}
-        env:
-          UV_HTTP_TIMEOUT: '120'
-          UV_HTTP_RETRIES: '5'
-        shell: bash
-        run: python3 scripts/check_glibc_floor.py electron/release/linux-unpacked/resources/native
-      - name: Packaged startup smoke test
-        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' && steps.desktop_package.outcome == 'success' && steps.electron.outputs.electron != 'false' }}
-        env:
-          UV_HTTP_TIMEOUT: '120'
-          UV_HTTP_RETRIES: '5'
-          VOICESTUDIO_RUST_TARGET: x86_64-unknown-linux-gnu
-          VOICESTUDIO_UPDATE_CHANNEL: electron-stable-linux-x64
-          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-          CSC_FOR_PULL_REQUEST: 'true'
-        shell: bash
-        working-directory: electron
-        run: |
-          if [ "$RUNNER_OS" = Linux ]; then
-            VOICESTUDIO_PACKAGED_EXE=electron/release/linux-unpacked/voicestudio xvfb-run -a node tests/packaged-smoke.mjs --setup
-          else
-            node tests/packaged-smoke.mjs --setup
-          fi
-      - name: Standalone CLI bundle
-        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' && steps.desktop_package.outcome == 'success' && steps.electron.outputs.electron != 'false' }}
-        env:
-          UV_HTTP_TIMEOUT: '120'
-          UV_HTTP_RETRIES: '5'
-          VOICESTUDIO_RUST_TARGET: x86_64-unknown-linux-gnu
-          VOICESTUDIO_UPDATE_CHANNEL: electron-stable-linux-x64
-          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-          CSC_FOR_PULL_REQUEST: 'true'
-        shell: bash
-        run: node electron/tests/cli-bundle-smoke.mjs
       - name: Install Python deps (including PocketTTS)
         id: desktop_pydeps
         if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' }}
@@ -599,6 +379,13 @@ jobs:
           UV_HTTP_TIMEOUT: '120'
           UV_HTTP_RETRIES: '5'
         run: uvx --python 3.13 --with pytest pytest tests/cli -q --tb=short -p no:cacheprovider --rootdir tests/cli --confcutdir tests/cli
+      - name: Isolated backend session (Windows)
+        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' && steps.desktop_pydeps.outcome == 'success' }}
+        env:
+          UV_HTTP_TIMEOUT: '120'
+          UV_HTTP_RETRIES: '5'
+          HF_HUB_OFFLINE: '1'
+        run: uv run --no-sync pytest backend/tests/ -q --tb=short
       - name: Media-tool installation and lock recovery
         if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' && steps.desktop_pydeps.outcome == 'success' }}
         env:
@@ -678,309 +465,72 @@ jobs:
           assert.deepEqual(readFileSync('contract-restored/visible.txt'), Buffer.from('VoiceStudio artifact contract\n'));
           assert.deepEqual(readFileSync('contract-restored/.hidden.txt'), Buffer.from([0, 13, 10, 255, 65]));
           JS
-      - if: ${{ !cancelled() && github.event_name != 'schedule' && steps.areas.outputs.contracts == 'true' }}
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - name: Prepare the scratch Docker context
-        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.areas.outputs.contracts == 'true' }}
-        shell: bash
-        run: |
-          node --input-type=module <<'JS'
-          import { writeFileSync } from 'node:fs';
-          writeFileSync('contract-fixture/Dockerfile', 'FROM scratch\nCOPY visible.txt /proof.txt\n');
-          JS
-      - name: Build without registry credentials or publication
-        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.areas.outputs.contracts == 'true' }}
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: contract-fixture
-          file: contract-fixture/Dockerfile
-          push: 'false'
-          outputs: type=local,dest=contract-image
-      - name: Verify the actual build export
-        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.areas.outputs.contracts == 'true' }}
-        shell: bash
-        run: |
-          node --input-type=module <<'JS'
-          import assert from 'node:assert/strict';
-          import { readFileSync } from 'node:fs';
-          assert.deepEqual(readFileSync('contract-image/proof.txt'), Buffer.from('VoiceStudio artifact contract\n'));
-          JS
-      - if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' && steps.areas.outputs.mobile == 'true' }}
-        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          distribution: temurin
-          java-version: '21'
-      - if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' && steps.areas.outputs.mobile == 'true' }}
-        uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
-      - name: SDK location
-        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' && steps.areas.outputs.mobile == 'true' }}
-        working-directory: mobile/android
-        run: printf 'sdk.dir=%s\n' "$ANDROID_HOME" > local.properties
-      - name: NDK and CMake
-        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' && steps.areas.outputs.mobile == 'true' }}
-        working-directory: mobile/android
-        run: bash "$GITHUB_WORKSPACE/mobile/android/install-sdk-packages.sh"
-      - name: Cache native runtimes
-        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' && steps.areas.outputs.mobile == 'true' }}
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: mobile/native/android/build
-          key: android-native-${{ hashFiles('mobile/native/pins.json', 'mobile/native/android/**', '!mobile/native/android/build/**', 'mobile/native/mp3/**', 'mobile/ios/VoiceStudioKit/Sources/VSNative/Lame/**', 'mobile/ios/VoiceStudioKit/Sources/VSNative/Mp3Encoder.c', 'mobile/ios/VoiceStudioKit/Sources/VSNative/include/Mp3Encoder.h') }}
-      - name: Robolectric SDK cache key
-        id: android_robolectric
-        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' && steps.areas.outputs.mobile == 'true' }}
-        working-directory: mobile/android
-        run: echo "key=robolectric-sdk-$(grep 'android-all-instrumented' gradle/libs.versions.toml | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
-      - name: Restore Robolectric SDK jars
-        id: android_robolectric-cache
-        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' && steps.areas.outputs.mobile == 'true' }}
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: mobile/android/app/build/robolectric-sdk
-          key: ${{ steps.android_robolectric.outputs.key }}
-      - name: Resolve dependencies (retry on rate limits)
-        id: android_resolve
-        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' && steps.areas.outputs.mobile == 'true' }}
-        working-directory: mobile/android
-        run: bash scripts/resolve-dependencies.sh :app:prepareRobolectricSdk
-      - name: Save Robolectric SDK jars
-        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' && steps.areas.outputs.mobile == 'true' && steps.android_robolectric-cache.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: mobile/android/app/build/robolectric-sdk
-          key: ${{ steps.android_robolectric.outputs.key }}
-      - name: Build, unit tests, lint
-        id: android_build
-        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' && steps.areas.outputs.mobile == 'true' }}
-        working-directory: mobile/android
-        run: ./gradlew --no-daemon assembleDebug assembleDebugAndroidTest testDebugUnitTest lint
-      - name: Beta version configures
-        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' && steps.areas.outputs.mobile == 'true' && steps.android_build.outcome == 'success' }}
-        working-directory: mobile/android
-        run: |
-          node -e 'const f="../../package.json",p=require(f);p.version=p.version.replace(/-.*/,"")+"-beta.1";require("fs").writeFileSync(f,JSON.stringify(p,null,2)+"\n")'
-          ./gradlew --no-daemon -q :app:printAppVersion | tee "$RUNNER_TEMP/version.txt"
-          grep -qE '^versionName=[0-9]+\.[0-9]+\.[0-9]+-beta\.1 versionCode=[0-9]+$' "$RUNNER_TEMP/version.txt"
-          git checkout -- ../../package.json
-      - name: Upload reports on failure
-        id: android_android_reports_upload
-        if: ${{ failure() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' && steps.areas.outputs.mobile == 'true' }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: android-reports
-          path: mobile/android/**/build/reports/
-          retention-days: '7'
-        continue-on-error: true
-      - name: Wait before retrying android-reports upload
-        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' && steps.areas.outputs.mobile == 'true' && steps.android_android_reports_upload.outcome == 'failure' }}
-        working-directory: mobile/android
-        run: sleep 10
-      - name: Retry android-reports upload
-        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' && steps.areas.outputs.mobile == 'true' && steps.android_android_reports_upload.outcome == 'failure' }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: android-reports
-          path: mobile/android/**/build/reports/
-          retention-days: '7'
-      - name: Enable KVM
-        id: android_kvm
-        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' && steps.areas.outputs.mobile == 'true' && steps.android_resolve.outcome == 'success' }}
-        working-directory: mobile/android
-        run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-      - name: Real TTS -> ASR on an x86_64 emulator
-        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' && steps.areas.outputs.mobile == 'true' && steps.android_kvm.outcome == 'success' }}
-        uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
-        with:
-          api-level: '34'
-          target: google_apis
-          arch: x86_64
-          ram-size: 4096M
-          disk-size: 6G
-          working-directory: mobile/android
-          script: ./gradlew --no-daemon connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.voicestudio.mobile.LocalInferenceTest#smallestModelsProduceSpeechAndRecognizeItOffline,com.voicestudio.mobile.LocalInferenceTest#speechPresetAndReferenceModelsProduceAudioOffline -Pandroid.testInstrumentationRunnerArguments.speechInferenceSmoke=true -Pandroid.testInstrumentationRunnerArguments.localInferenceSmoke=true -Pandroid.testInstrumentationRunnerArguments.downloadSmokeModels=true -Pandroid.testInstrumentationRunnerArguments.acceptModelLicencesForSmoke=true
-      - name: Screenshot tour on a 16:9 emulator
-        id: android_tour
-        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' && steps.areas.outputs.mobile == 'true' && steps.android_kvm.outcome == 'success' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
-        uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
-        with:
-          api-level: '34'
-          target: google_apis
-          arch: x86_64
-          profile: Nexus 5X
-          ram-size: 4096M
-          disk-size: 6G
-          disable-animations: 'true'
-          working-directory: mobile/android
-          script: |
-            ./gradlew --no-daemon connectedDebugAndroidTest -Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true -Pandroid.testInstrumentationRunnerArguments.class=com.voicestudio.mobile.PlayScreenshotTour -Pandroid.testInstrumentationRunnerArguments.playScreenshots=true -Pandroid.testInstrumentationRunnerArguments.downloadSmokeModels=true -Pandroid.testInstrumentationRunnerArguments.acceptModelLicencesForSmoke=true; status=$?; adb pull /sdcard/Android/data/sh.voicestudio.mobile/files/play-screenshots "$RUNNER_TEMP"; exit $status
-      - id: android_android_screenshots_upload
-        if: ${{ always() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' && steps.areas.outputs.mobile == 'true' && steps.android_tour.outcome != 'skipped' }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: android-play-screenshots
-          path: ${{ runner.temp }}/play-screenshots/*.png
-          if-no-files-found: error
-          retention-days: '30'
-        continue-on-error: true
-      - name: Wait before retrying android-play-screenshots upload
-        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' && steps.areas.outputs.mobile == 'true' && steps.android_android_screenshots_upload.outcome == 'failure' }}
-        working-directory: mobile/android
-        run: sleep 10
-      - name: Retry android-play-screenshots upload
-        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' && steps.areas.outputs.mobile == 'true' && steps.android_android_screenshots_upload.outcome == 'failure' }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: android-play-screenshots
-          path: ${{ runner.temp }}/play-screenshots/*.png
-          if-no-files-found: error
-          retention-days: '30'
-      - name: Linux build dependencies
+      - if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' && steps.areas.outputs.install == 'true' }}
+        uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+      - name: Native PowerShell safety cases
         if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' && steps.areas.outputs.install == 'true' }}
-        env:
-          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: ./electron/tests/powershell-installer.ps1
+      - name: Install latest release (Windows)
+        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' && steps.areas.outputs.install == 'true' }}
+        shell: pwsh
+        run: ./scripts/install.ps1 -Silent
+      - name: Verify and uninstall release (Windows)
+        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' && steps.areas.outputs.install == 'true' }}
+        shell: pwsh
         run: |
-          helper=.github/scripts/apt-retry.sh
-          # An older release tag predates the helper; take it from this workflow's commit.
-          if [ ! -f "$helper" ]; then
-            helper="$RUNNER_TEMP/apt-retry.sh"
-            gh api -H "Accept: application/vnd.github.raw" \
-              "repos/$GITHUB_REPOSITORY/contents/.github/scripts/apt-retry.sh?ref=$GITHUB_SHA" > "$helper"
-          fi
-          bash "$helper" install build-essential pkg-config libasound2-dev libxdo-dev libxtst-dev libx11-dev libxkbcommon-dev libwayland-dev libssl-dev binutils zsync
-      - name: Shell safety cases
+          $keys = @('HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*')
+          $entry = Get-ItemProperty $keys -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -match '^VoiceStudio(?: \d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?)?$' -and $_.UninstallString -match 'Uninstall VoiceStudio.exe' } | Select-Object -First 1
+          if (-not $entry) { throw 'Electron NSIS product not registered' }
+          & ./scripts/install.ps1 -Uninstall -Silent
+          if (Get-ItemProperty $keys -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -match '^VoiceStudio(?: \d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?)?$' -and $_.UninstallString -match 'Uninstall VoiceStudio.exe' }) { throw 'Electron remains registered after uninstall' }
+      - name: Build and install main (Windows)
         if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' && steps.areas.outputs.install == 'true' }}
-        working-directory: electron
-        run: node --test tests/shell-installer.test.mjs tests/installer-worker.test.mjs
-      - name: Command installation and launcher migration (macOS/Linux)
-        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' && steps.areas.outputs.install == 'true' }}
-        run: python3 scripts/cli_install_smoke.py
-      - name: Install latest release (macOS/Linux)
-        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' && steps.areas.outputs.install == 'true' }}
-        run: sh scripts/install.sh
-      - name: Build and install main (macOS/Linux)
-        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' && steps.areas.outputs.install == 'true' }}
+        shell: pwsh
         run: |
-          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+          if ($env:GITHUB_EVENT_NAME -eq 'pull_request') {
             # Exercise the PR source as main before its installer changes are merged.
-            git init --bare -q --initial-branch=main "$RUNNER_TEMP/voicestudio-main.git"
-            git --git-dir "$RUNNER_TEMP/voicestudio-main.git" config receive.shallowUpdate true
-            git push "$RUNNER_TEMP/voicestudio-main.git" HEAD:refs/heads/main
-            export GIT_CONFIG_COUNT=1
-            export GIT_CONFIG_KEY_0="url.file://$RUNNER_TEMP/voicestudio-main.git.insteadOf"
-            export GIT_CONFIG_VALUE_0=https://github.com/debpalash/VoiceStudio.git
-          fi
-          sh scripts/install.sh --main
-      - name: Verify and uninstall Electron (macOS/Linux)
+            $bare = Join-Path $env:RUNNER_TEMP 'voicestudio-main.git'
+            git init --bare -q --initial-branch=main $bare
+            git --git-dir $bare config receive.shallowUpdate true
+            git push $bare HEAD:refs/heads/main
+            $env:GIT_CONFIG_COUNT = '1'
+            $env:GIT_CONFIG_VALUE_0 = 'https://github.com/debpalash/VoiceStudio.git'
+            $env:GIT_CONFIG_KEY_0 = "url.file:///$($bare.Replace('\', '/')).insteadOf"
+          }
+          ./scripts/install.ps1 -Main -Silent
+      - name: Verify and uninstall Electron (Windows)
         if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' && steps.areas.outputs.install == 'true' }}
+        shell: pwsh
         run: |
-          if [ "$(uname)" = Darwin ]; then
-            test -f /Applications/VoiceStudio.app/Contents/Resources/app.asar
-          else
-            test -x "$HOME/.local/bin/VoiceStudio"
-          fi
-          sh scripts/install.sh --uninstall
-          if [ "$(uname)" = Darwin ]; then
-            test ! -e /Applications/VoiceStudio.app
-          else
-            test ! -e "$HOME/.local/bin/VoiceStudio"
-          fi
-      - name: Setup Python 3.12
-        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.areas.outputs.rocm == 'true' }}
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+          $keys = @('HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*')
+          $entry = Get-ItemProperty $keys -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -match '^VoiceStudio(?: \d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?)?$' -and $_.UninstallString -match 'Uninstall VoiceStudio.exe' } | Select-Object -First 1
+          if (-not $entry) { throw 'Electron NSIS product not registered' }
+          & ./scripts/install.ps1 -Uninstall -Silent
+          if (Get-ItemProperty $keys -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -match '^VoiceStudio(?: \d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?)?$' -and $_.UninstallString -match 'Uninstall VoiceStudio.exe' }) { throw 'Electron remains registered after uninstall' }
+      - name: Linux checks
+        id: linux
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/linux-checks
         with:
-          python-version: '3.12'
-      - name: Install test dependencies
-        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.areas.outputs.rocm == 'true' }}
-        run: python -m pip install --disable-pip-version-check pytest pyyaml numpy
-      - name: Windows ROCm recipe tests
-        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.areas.outputs.rocm == 'true' }}
-        env:
-          PYTHONPATH: backend
-          PYTHONUTF8: '1'
+          runtime: ${{ steps.scope.outputs.runtime }}
+          electron: ${{ steps.electron.outputs.electron }}
+          code: ${{ steps.detect.outputs.code }}
+          mobile: 'false'
+          install: ${{ steps.areas.outputs.install }}
+          cosyvoice: ${{ steps.areas.outputs.cosyvoice }}
+          rocm: ${{ steps.areas.outputs.rocm }}
+          token: ${{ github.token }}
+      - cancel: memory
+      - name: Report peak memory use
+        if: ${{ always() }}
+        shell: pwsh
         run: |
-          python -m pytest \
-            tests/test_windows_rocm_gfx1010.py \
-            tests/test_windows_rocm_rocm10.py \
-            tests/test_windows_rocm_install.py \
-            tests/test_windows_rocm_provision.py \
-            tests/test_windows_rocm_verification.py \
-            tests/test_windows_rocm_native_integrity.py \
-            tests/test_windows_rocm_sdk_integrity.py \
-            tests/test_windows_rocm_failure_policy.py \
-            tests/test_windows_rocm_heavy_gates.py \
-            tests/test_windows_rocm_import_exceptions.py \
-            tests/test_windows_rocm_native_imports.py \
-            tests/test_windows_rocm_prerequisites.py \
-            tests/test_windows_rocm_smoke_local.py \
-            -q --tb=short
-      - name: Every declared overlay is hash-pinned and consistent
-        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.areas.outputs.rocm == 'true' }}
-        env:
-          PYTHONPATH: backend
-          PYTHONUTF8: '1'
-        run: |
-          python - <<'PY'
-          import json
-          import re
-          import sys
-
-          from core.windows_rocm import install, recipe as recipes
-
-          data = json.loads(recipes.RECIPE_PATH.read_text(encoding="utf-8"))
-          variant = data["rocm10"]
-          archs = set(variant["devices"])
-          failures = []
-          if not archs:
-              failures.append("rocm10 overlay declares no devices")
-
-          for arch in sorted(archs):
-              selected = recipes.load_recipe(architecture=arch)
-              if selected["gpu_architectures"] != [arch]:
-                  failures.append(f"{arch}: selection returned {selected['gpu_architectures']}")
-              for line in install.hashed_requirements(selected).splitlines():
-                  url, digest = line.split(" --hash=sha256:")
-                  if not re.fullmatch(r"[0-9a-f]{64}", digest):
-                      failures.append(f"{arch}: unpinned artifact {url}")
-                  if not url.startswith("https://stable.repo.amd.com/rocm/whl-next/"):
-                      failures.append(f"{arch}: unexpected source {url}")
-              foreign = [
-                  pin for pin in selected["runtime"]["packages"]
-                  if re.search(r"(rocm-sdk-device|amd-torch-device|amd-torchvision-device)-", pin)
-                  and f"-{arch}==" not in pin
-              ]
-              if foreign:
-                  failures.append(f"{arch}: foreign device packages {foreign}")
-              print(f"{arch}: {len(selected['runtime']['packages'])} pinned runtime packages, "
-                    f"ct2={recipes.ct2_supported(selected)}")
-
-          # The stock 7.2.1 matrix must not silently gain an overlay architecture.
-          # Read it from the JSON, not through load_recipe(None): that call
-          # auto-detects the host GPU, so on an RDNA 1 machine it would return
-          # the overlay and the check would compare the overlay with itself.
-          overlap = archs & set(data["gpu_architectures"])
-          if overlap:
-              failures.append(f"overlay architectures also in the 7.2.1 matrix: {sorted(overlap)}")
-
-          if failures:
-              print("\n".join(failures), file=sys.stderr)
-              raise SystemExit(1)
-          print("every declared overlay is hash-pinned, single-architecture and sourced from AMD")
-          PY
-      - name: Docs mention the recipes they describe
-        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.areas.outputs.rocm == 'true' }}
-        run: |
-          set -euo pipefail
-          doc=docs/install/windows-rocm.md
-          test -f "$doc"
-          # A recipe change that leaves the install guide describing another
-          # architecture is the drift this repo has hit before.
-          for arch in gfx1010 gfx1030 gfx1031 gfx1032; do
-            grep -q "$arch" "$doc" || { echo "::error::$doc does not mention $arch"; exit 1; }
-          done
-          grep -q "ct2_supported" "$doc" || { echo "::error::$doc must state the CTranslate2 boundary"; exit 1; }
+          $rows = Get-Content "$env:RUNNER_TEMP\memory.csv" | ForEach-Object { $p = $_ -split ','; [pscustomobject]@{ free = [double]$p[0]; wsl = [double]$p[1]; c = [double]$p[2]; d = [double]$p[3] } }
+          $total = [math]::Round((Get-CimInstance Win32_OperatingSystem).TotalVisibleMemorySize / 1MB, 1)
+          $low = ($rows.free | Measure-Object -Minimum).Minimum
+          $high = ($rows.wsl | Measure-Object -Maximum).Maximum
+          "Memory: $total GB total, lowest free $low GB, WSL peak $high GB. Lowest free disk: C $(($rows.c | Measure-Object -Minimum).Minimum) GB, D $(($rows.d | Measure-Object -Minimum).Minimum) GB" | Tee-Object -Append $env:GITHUB_STEP_SUMMARY
   macos:
     name: macOS
     needs: approve-external
@@ -1410,409 +960,3 @@ jobs:
           else
             test ! -e "$HOME/.local/bin/VoiceStudio"
           fi
-  windows:
-    name: Windows
-    needs: approve-external
-    if: ${{ !cancelled() && needs.approve-external.result != 'failure' && github.event_name != 'schedule' }}
-    runs-on: windows-2022
-    timeout-minutes: 120
-    permissions:
-      contents: read
-      pull-requests: read
-    env:
-      UV_HTTP_TIMEOUT: '120'
-      UV_HTTP_RETRIES: '5'
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: '0'
-          persist-credentials: 'false'
-      - id: scope
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 .github/scripts/ci_scope.py
-        shell: bash
-        if: ${{ !cancelled() }}
-      - name: Electron change detection
-        id: electron
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          EVENT: ${{ github.event_name }}
-          PR: ${{ github.event.pull_request.number }}
-          BASE: ${{ github.event.merge_group.base_sha }}
-          HEAD: ${{ github.event.merge_group.head_sha }}
-          REPO: ${{ github.repository }}
-        run: |
-          # Any doubt means "true". Only an explicit "nothing outside the allowlist"
-          # from grep (exit 1) produces "false". Every pipe below ends in a command
-          # that reads ALL its input: an early-exit consumer (grep -q, head) makes the
-          # producer die of SIGPIPE, which `pipefail` reports as a failure and, on a
-          # large file list, silently turned "a file was deleted" into "no match".
-          electron=true
-          rows=
-          cap=3000
-          if [ "$EVENT" = pull_request ]; then
-            rows=$(gh api "repos/$REPO/pulls/$PR/files" --paginate --jq '.[] | [.status, .filename] | @tsv') || rows=
-          elif [ "$EVENT" = merge_group ] && [[ "$BASE" =~ ^[0-9a-f]{40}$ && "$HEAD" =~ ^[0-9a-f]{40}$ ]]; then
-            # The queue commit against its base: main plus the pull requests queued
-            # ahead of it. The compare API lists at most 300 files.
-            cap=300
-            rows=$(gh api "repos/$REPO/compare/$BASE...$HEAD" --jq '.files[] | [.status, .filename] | @tsv') || rows=
-          fi
-          if [ -n "$rows" ]; then
-            total=$(printf '%s\n' "$rows" | wc -l)
-            status_rc=0
-            printf '%s\n' "$rows" | cut -f1 | sort -u | grep -v -x -E 'added|modified' > /dev/null || status_rc=$?
-            if [ "$total" -ge "$cap" ]; then
-              echo "$cap+ files (the API truncates here): running everything"
-            elif [ "$status_rc" -ne 1 ]; then
-              # Only plain edits and additions are safe. Electron checks assert that some
-              # root files exist, and a rename out of electron/ lists only the new path.
-              echo "a file was deleted, renamed, copied or changed type (status check rc=$status_rc): running everything"
-            else
-              rc=0
-              outside=$(printf '%s\n' "$rows" | cut -f2 | grep -v -P '^(backend/(?!assets/)|omnivoice/|docs/|mobile/|\.github/ISSUE_TEMPLATE/|\.github/scripts/|\.github/[^/]+\.md$|tests/.*\.py$|scripts/(?!(freeze_cli|check_glibc_floor|smoke_windows_rocm)\.py$)[^/]+\.py$|[^/]+\.md$|Makefile$|\.github/workflows/(?!(ci|electron-[a-z-]+)\.yml$)[^/]+\.yml$)') || rc=$?
-              if [ "$rc" -eq 1 ]; then
-                electron=false
-              elif [ "$rc" -eq 0 ]; then
-                echo "Electron jobs run because of (first 5):"
-                # Indented so a hostile file name can never start a workflow command.
-                printf '%s\n' "$outside" | sed -n '1,5s/^/    /p'
-              else
-                echo "path matching failed (grep exit $rc): running everything"
-              fi
-            fi
-          fi
-          echo "electron=$electron" >> "$GITHUB_OUTPUT"
-          echo "electron jobs: $electron"
-        if: ${{ !cancelled() }}
-      - name: Path-filtered areas
-        id: areas
-        if: ${{ !cancelled() }}
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 .github/scripts/ci_areas.py
-      - name: Setup Node 22
-        if: ${{ !cancelled() && github.event_name != 'schedule' }}
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: '22'
-        env:
-          UV_HTTP_TIMEOUT: '120'
-          UV_HTTP_RETRIES: '5'
-      - name: Setup Bun
-        if: ${{ !cancelled() && github.event_name != 'schedule' }}
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: 1.4.2
-        env:
-          UV_HTTP_TIMEOUT: '120'
-          UV_HTTP_RETRIES: '5'
-      - name: Setup Python 3.11
-        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' }}
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: '3.11'
-        env:
-          UV_HTTP_TIMEOUT: '120'
-          UV_HTTP_RETRIES: '5'
-      - name: Install uv
-        if: ${{ !cancelled() && github.event_name != 'schedule' }}
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
-        with:
-          version: 0.12.13
-          enable-cache: 'true'
-          cache-dependency-glob: uv.lock
-        env:
-          UV_HTTP_TIMEOUT: '120'
-          UV_HTTP_RETRIES: '5'
-      - name: System deps (Windows)
-        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' }}
-        env:
-          UV_HTTP_TIMEOUT: '120'
-          UV_HTTP_RETRIES: '5'
-        shell: bash
-        run: |
-          # The community chocolatey feed 50x's intermittently (broke PR runs on
-          # 2026-07-20 and 2026-07-28) — retry with backoff before failing.
-          #
-          # Test the OUTCOME, not choco's exit code. On 2026-07-28 the feed
-          # returned 503, choco reported "Unable to find package 'ffmpeg'" and
-          # "installed 0/0 packages" — and still exited 0. The `&& break` that
-          # was supposed to guard this fired on the first attempt, no retry ran,
-          # and the job died one line later on `ffmpeg: command not found`.
-          # A retry that trusts a lying exit code is not a retry.
-          for i in 1 2 3; do
-            choco install ffmpeg -y --no-progress || true
-            hash -r 2>/dev/null || true
-            if command -v ffmpeg >/dev/null 2>&1; then break; fi
-            # No backoff after the last attempt — there is no fourth try to
-            # wait for, and sleeping 90s only delays an already-doomed job.
-            if [ "$i" -eq 3 ]; then
-              echo "choco failed to produce ffmpeg after 3 attempts"
-              break
-            fi
-            echo "choco attempt $i did not produce ffmpeg — retrying in $((i * 30))s"
-            sleep $((i * 30))
-          done
-          # Chocolatey is one distribution channel, not the dependency. When
-          # its feed is down across every retry (2026-08-13: three attempts,
-          # three 'installed 0/1'), fall back to the static gyan.dev release
-          # build GitHub mirror — the same binary, no feed in the path.
-          if ! command -v ffmpeg >/dev/null 2>&1; then
-            echo "::warning::choco feed down — falling back to static ffmpeg build"
-            curl -fsSL --retry 3 -o /tmp/ffmpeg.zip \
-              https://github.com/GyanD/codexffmpeg/releases/download/7.1/ffmpeg-7.1-essentials_build.zip
-            unzip -q /tmp/ffmpeg.zip -d /tmp/ffmpeg
-            bindir=$(dirname "$(find /tmp/ffmpeg -name ffmpeg.exe | head -1)")
-            echo "$bindir" >> "$GITHUB_PATH"
-            export PATH="$bindir:$PATH"
-          fi
-          ffmpeg -version
-      - name: Cache bun deps
-        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' && steps.electron.outputs.electron != 'false' }}
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.bun/install/cache
-          key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-bun-
-        env:
-          UV_HTTP_TIMEOUT: '120'
-          UV_HTTP_RETRIES: '5'
-      - name: Cache Electron downloads
-        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' && steps.electron.outputs.electron != 'false' }}
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cache/electron
-            ~/Library/Caches/electron
-          key: ${{ runner.os }}-${{ runner.arch }}-electron-${{ hashFiles('bun.lock') }}
-        env:
-          UV_HTTP_TIMEOUT: '120'
-          UV_HTTP_RETRIES: '5'
-      - name: Install locked dependencies
-        id: bun_install
-        if: ${{ !cancelled() && github.event_name != 'schedule' }}
-        env:
-          UV_HTTP_TIMEOUT: '120'
-          UV_HTTP_RETRIES: '5'
-        run: bun install --frozen-lockfile
-      - name: Main-process unit tests
-        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' && steps.bun_install.outcome == 'success' && steps.electron.outputs.electron != 'false' }}
-        env:
-          UV_HTTP_TIMEOUT: '120'
-          UV_HTTP_RETRIES: '5'
-        working-directory: electron
-        run: bunx --no-install vp test --run src/main
-      - name: Standalone CLI bundle
-        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' && steps.bun_install.outcome == 'success' && steps.electron.outputs.electron != 'false' }}
-        env:
-          UV_HTTP_TIMEOUT: '120'
-          UV_HTTP_RETRIES: '5'
-        run: node electron/tests/cli-bundle-smoke.mjs
-      - name: Build Electron and the web UI
-        id: desktop_build
-        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' && steps.bun_install.outcome == 'success' && steps.electron.outputs.electron != 'false' }}
-        env:
-          UV_HTTP_TIMEOUT: '120'
-          UV_HTTP_RETRIES: '5'
-          VOICESTUDIO_RUST_TARGET: x86_64-pc-windows-msvc
-          VOICESTUDIO_UPDATE_CHANNEL: electron-stable-win32-x64
-          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-          CSC_FOR_PULL_REQUEST: 'true'
-        shell: bash
-        run: |
-          bun run --cwd electron build
-          bun run --cwd electron build:web
-      - name: Download Electron binary
-        id: desktop_electron-binary
-        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' && steps.desktop_build.outcome == 'success' && steps.electron.outputs.electron != 'false' }}
-        env:
-          UV_HTTP_TIMEOUT: '120'
-          UV_HTTP_RETRIES: '5'
-        run: node electron/node_modules/electron/install.js
-      - name: Desktop UI tests
-        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' && steps.desktop_electron-binary.outcome == 'success' && steps.electron.outputs.electron != 'false' }}
-        env:
-          UV_HTTP_TIMEOUT: '120'
-          UV_HTTP_RETRIES: '5'
-        shell: bash
-        run: |
-          # The output is kept in the failure artifact: a crashed run's log is otherwise
-          # unavailable until the whole workflow finishes.
-          mkdir -p electron/test-results
-          if [ "$RUNNER_OS" = "Linux" ]; then
-            xvfb-run -a bun run --cwd electron test:desktop-ui 2>&1 | tee electron/test-results/desktop-ui.log
-          else
-            bun run --cwd electron test:desktop-ui 2>&1 | tee electron/test-results/desktop-ui.log
-          fi
-      - name: Upload failure artifacts
-        if: ${{ failure() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' && steps.electron.outputs.electron != 'false' }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: desktop-ui-Windows
-          path: electron/test-results/
-          if-no-files-found: ignore
-        env:
-          UV_HTTP_TIMEOUT: '120'
-          UV_HTTP_RETRIES: '5'
-      - name: Install Python deps (including PocketTTS)
-        id: desktop_pydeps
-        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' }}
-        env:
-          UV_HTTP_TIMEOUT: '120'
-          UV_HTTP_RETRIES: '5'
-        run: bash scripts/uv-sync-retry.sh --extra pockettts
-      - name: Run smoke tests
-        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' && steps.desktop_pydeps.outcome == 'success' }}
-        env:
-          UV_HTTP_TIMEOUT: '120'
-          UV_HTTP_RETRIES: '5'
-          HF_HUB_OFFLINE: '1'
-          HF_HUB_CACHE: ${{ runner.temp }}/pockettts-empty-hf-cache
-        run: uv run --no-sync pytest tests/smoke/ tests/test_hf_token_cache_paths.py tests/test_win_accept_guard.py tests/test_ios_testflight.py -q --tb=short
-      - name: Run terminal command tests
-        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' && steps.desktop_pydeps.outcome == 'success' }}
-        env:
-          UV_HTTP_TIMEOUT: '120'
-          UV_HTTP_RETRIES: '5'
-          HF_HUB_OFFLINE: '1'
-        run: uv run --no-sync pytest tests/cli/ tests/test_runtime_owner.py tests/test_backend_activity.py -q --tb=short
-      - name: Run terminal command tests on the newest supported Python
-        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' && steps.desktop_pydeps.outcome == 'success' }}
-        env:
-          UV_HTTP_TIMEOUT: '120'
-          UV_HTTP_RETRIES: '5'
-        run: uvx --python 3.13 --with pytest pytest tests/cli -q --tb=short -p no:cacheprovider --rootdir tests/cli --confcutdir tests/cli
-      - name: Isolated backend session (Windows)
-        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' && steps.desktop_pydeps.outcome == 'success' }}
-        env:
-          UV_HTTP_TIMEOUT: '120'
-          UV_HTTP_RETRIES: '5'
-          HF_HUB_OFFLINE: '1'
-        run: uv run --no-sync pytest backend/tests/ -q --tb=short
-      - name: Media-tool installation and lock recovery
-        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' && steps.desktop_pydeps.outcome == 'success' }}
-        env:
-          UV_HTTP_TIMEOUT: '120'
-          UV_HTTP_RETRIES: '5'
-          HF_HUB_OFFLINE: '1'
-          HF_HUB_CACHE: ${{ runner.temp }}/media-tools-empty-hf-cache
-        run: uv run --no-sync pytest tests/test_media_tools.py -q --tb=short
-      - name: Build and import Python 3.10 dependencies
-        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' && steps.areas.outputs.cosyvoice == 'true' }}
-        shell: bash
-        run: |
-          uv venv --python 3.10 .cosyvoice-probe
-          probe_python=.cosyvoice-probe/bin/python
-          if [[ "$RUNNER_OS" == Windows ]]; then probe_python=.cosyvoice-probe/Scripts/python.exe; fi
-          uv pip install --python "$probe_python" \
-            'pyworld @ git+https://github.com/JeremyCCHsu/Python-Wrapper-for-World-Vocoder.git@f31ad88d543fdaebbda2d0c9a5e4d4f991ae0b6c' \
-            numpy==1.26.4 setuptools==84.0.0 \
-            gdown==6.4.0 wget==3.2 pyarrow==25.0.1
-          "$probe_python" scripts/smoke-cosyvoice-dependencies.py
-      - name: Create two byte fixtures
-        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.areas.outputs.contracts == 'true' }}
-        shell: bash
-        run: |
-          node --input-type=module <<'JS'
-          import { mkdirSync, writeFileSync } from 'node:fs';
-          mkdirSync('contract-fixture', { recursive: true });
-          writeFileSync('contract-fixture/visible.txt', 'VoiceStudio artifact contract\n');
-          writeFileSync('contract-fixture/.hidden.txt', Buffer.from([0, 13, 10, 255, 65]));
-          JS
-      - name: Upload the named archive
-        id: contracts_archive
-        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.areas.outputs.contracts == 'true' }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: action-contract-${{ runner.os }}
-          path: contract-fixture/
-          include-hidden-files: 'true'
-          if-no-files-found: error
-          retention-days: '1'
-      - name: Check the artifact ID contract
-        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.areas.outputs.contracts == 'true' }}
-        env:
-          ARTIFACT_ID: ${{ steps.contracts_archive.outputs.artifact-id }}
-        shell: bash
-        run: |
-          node --input-type=module <<'JS'
-          import assert from 'node:assert/strict';
-          assert.match(process.env.ARTIFACT_ID ?? '', /^[1-9][0-9]*$/);
-          JS
-      - name: Download the named archive
-        id: contracts_download
-        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.areas.outputs.contracts == 'true' }}
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: action-contract-${{ runner.os }}
-          path: contract-restored
-        continue-on-error: true
-      - name: Wait before retrying the download
-        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.areas.outputs.contracts == 'true' && steps.contracts_download.outcome == 'failure' }}
-        shell: bash
-        run: sleep 20
-      - name: Retry the named archive download
-        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.areas.outputs.contracts == 'true' && steps.contracts_download.outcome == 'failure' }}
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: action-contract-${{ runner.os }}
-          path: contract-restored
-      - name: Verify names and exact downloaded bytes
-        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.areas.outputs.contracts == 'true' }}
-        shell: bash
-        run: |
-          node --input-type=module <<'JS'
-          import assert from 'node:assert/strict';
-          import { readdirSync, readFileSync } from 'node:fs';
-          assert.deepEqual(readdirSync('contract-restored').sort(), ['.hidden.txt', 'visible.txt']);
-          assert.deepEqual(readFileSync('contract-restored/visible.txt'), Buffer.from('VoiceStudio artifact contract\n'));
-          assert.deepEqual(readFileSync('contract-restored/.hidden.txt'), Buffer.from([0, 13, 10, 255, 65]));
-          JS
-      - if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' && steps.areas.outputs.install == 'true' }}
-        uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
-      - name: Native PowerShell safety cases
-        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' && steps.areas.outputs.install == 'true' }}
-        shell: pwsh
-        run: ./electron/tests/powershell-installer.ps1
-      - name: Install latest release (Windows)
-        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' && steps.areas.outputs.install == 'true' }}
-        shell: pwsh
-        run: ./scripts/install.ps1 -Silent
-      - name: Verify and uninstall release (Windows)
-        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' && steps.areas.outputs.install == 'true' }}
-        shell: pwsh
-        run: |
-          $keys = @('HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*')
-          $entry = Get-ItemProperty $keys -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -match '^VoiceStudio(?: \d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?)?$' -and $_.UninstallString -match 'Uninstall VoiceStudio.exe' } | Select-Object -First 1
-          if (-not $entry) { throw 'Electron NSIS product not registered' }
-          & ./scripts/install.ps1 -Uninstall -Silent
-          if (Get-ItemProperty $keys -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -match '^VoiceStudio(?: \d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?)?$' -and $_.UninstallString -match 'Uninstall VoiceStudio.exe' }) { throw 'Electron remains registered after uninstall' }
-      - name: Build and install main (Windows)
-        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' && steps.areas.outputs.install == 'true' }}
-        shell: pwsh
-        run: |
-          if ($env:GITHUB_EVENT_NAME -eq 'pull_request') {
-            # Exercise the PR source as main before its installer changes are merged.
-            $bare = Join-Path $env:RUNNER_TEMP 'voicestudio-main.git'
-            git init --bare -q --initial-branch=main $bare
-            git --git-dir $bare config receive.shallowUpdate true
-            git push $bare HEAD:refs/heads/main
-            $env:GIT_CONFIG_COUNT = '1'
-            $env:GIT_CONFIG_VALUE_0 = 'https://github.com/debpalash/VoiceStudio.git'
-            $env:GIT_CONFIG_KEY_0 = "url.file:///$($bare.Replace('\', '/')).insteadOf"
-          }
-          ./scripts/install.ps1 -Main -Silent
-      - name: Verify and uninstall Electron (Windows)
-        if: ${{ !cancelled() && github.event_name != 'schedule' && steps.scope.outputs.runtime != 'false' && steps.areas.outputs.install == 'true' }}
-        shell: pwsh
-        run: |
-          $keys = @('HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*')
-          $entry = Get-ItemProperty $keys -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -match '^VoiceStudio(?: \d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?)?$' -and $_.UninstallString -match 'Uninstall VoiceStudio.exe' } | Select-Object -First 1
-          if (-not $entry) { throw 'Electron NSIS product not registered' }
-          & ./scripts/install.ps1 -Uninstall -Silent
-          if (Get-ItemProperty $keys -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -match '^VoiceStudio(?: \d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?)?$' -and $_.UninstallString -match 'Uninstall VoiceStudio.exe' }) { throw 'Electron remains registered after uninstall' }

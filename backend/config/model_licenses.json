@@ -1406,7 +1406,7 @@
         "identified_components": [
           "pytorch_model.bin",
           "text tokenizer.model",
-          "OpenMOSS-Team/MOSS-Audio-Tokenizer-Nano separately downloaded; missing registry row"
+          "OpenMOSS-Team/MOSS-Audio-Tokenizer-Nano separately downloaded; see its own record"
         ]
       }
     },
@@ -3826,6 +3826,31 @@
       "configured_at": "backend/api/routers/elevenlabs_compat.py (HTDEMUCS_HF_REPO)",
       "notes": "The htdemucs weights Demucs 4.1 loads from Hugging Face before its legacy checkpoint (see the htdemucs dynamic asset). VoiceStudio only checks whether they are cached; Demucs selects and downloads them, unpinned. The repository declares no licence metadata; terms require review.",
       "runtime_pin_scope": "external",
+      "component_closure": "incomplete",
+      "commercial_inference": "unknown",
+      "commercial_outputs": "unknown",
+      "documents": [],
+      "artifacts": [],
+      "required_components": [],
+      "upstream_access": "unknown"
+    },
+    {
+      "id": "OpenMOSS-Team/MOSS-Audio-Tokenizer-Nano",
+      "license": "apache-2.0",
+      "commercial_use": false,
+      "review_status": "unreviewed",
+      "credit": "OpenMOSS-Team/MOSS-Audio-Tokenizer-Nano",
+      "source_url": "https://huggingface.co/OpenMOSS-Team/MOSS-Audio-Tokenizer-Nano",
+      "evidence_url": "https://huggingface.co/OpenMOSS-Team/MOSS-Audio-Tokenizer-Nano/blob/6aa02b01e445cc585582cf0ba480bc3ea6c8dd68/README.md",
+      "revision": "6aa02b01e445cc585582cf0ba480bc3ea6c8dd68",
+      "engines": [
+        "moss-tts-nano"
+      ],
+      "configured_at": "backend/engines/moss_tts_nano_subprocess/main.py",
+      "notes": "Licence identifier is upstream model-card metadata, not verified permission for this distribution. Component terms and attribution text require review.",
+      "runtime_revision": "6aa02b01e445cc585582cf0ba480bc3ea6c8dd68",
+      "runtime_pin_scope": "external",
+      "runtime_pin_source": "backend/engines/moss_tts_nano_subprocess/main.py",
       "component_closure": "incomplete",
       "commercial_inference": "unknown",
       "commercial_outputs": "unknown",

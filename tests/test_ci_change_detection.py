@@ -23,7 +23,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
-LINUX = WORKFLOW["jobs"]["linux"]["steps"]
+LINUX = WORKFLOW["jobs"]["windows"]["steps"]
 STEP = next(s for s in LINUX if s.get("id") == "electron")
 SCRIPT = STEP["run"]
 HAS_GREP_P = subprocess.run(["grep", "-P", "x"], input=b"", capture_output=True).returncode != 2

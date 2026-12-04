@@ -10,16 +10,18 @@ const dir = dirname(fileURLToPath(import.meta.url));
 const crawler = readFileSync(join(dir, 'ui-crawler.mjs'), 'utf8');
 const ci = readFileSync(join(dir, '../../.github/workflows/ci.yml'), 'utf8');
 
-const job = ci.match(/\n {2}linux:\n([\s\S]*?)\n {2}macos:\n/)[1];
+const job = ci.match(/\n {2}windows:\n([\s\S]*?)\n {2}macos:\n/)[1];
+// The Linux side of that job, which runs the crawl.
+const linux = readFileSync(join(dir, '../../.github/actions/linux-checks/action.yml'), 'utf8');
 
 test('CI crawls every fault mode, split only by route shard', () => {
   // The crawler runs the modes concurrently itself. A mode x shard matrix queued twelve jobs per
   // push behind the runner limit, so one job runs the three route shards in turn.
-  assert.doesNotMatch(job, /matrix\.mode/, 'shard by route only, never by fault mode');
-  assert.match(job, /for shard in 1 2 3; do/);
-  assert.match(job, /VOICESTUDIO_CRAWL_SHARD="\$shard\/3"/);
+  assert.doesNotMatch(job + linux, /matrix\.mode/, 'shard by route only, never by fault mode');
+  assert.match(linux, /for shard in 1 2 3; do/);
+  assert.match(linux, /VOICESTUDIO_CRAWL_SHARD="\$shard\/3"/);
   // Narrowing the modes or routes in CI would silently skip the faults this job exists for.
-  assert.doesNotMatch(job, /VOICESTUDIO_CRAWL_(MODES|ROUTES)/);
+  assert.doesNotMatch(job + linux, /VOICESTUDIO_CRAWL_(MODES|ROUTES)/);
   assert.match(crawler, /const MODES = \['fixture', 'http-500', 'network-error', 'bad-json'\]/);
 });
 
