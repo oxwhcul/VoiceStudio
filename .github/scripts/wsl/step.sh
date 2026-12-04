@@ -9,6 +9,14 @@ export GITHUB_WORKSPACE="$HOME/work"
 rel=$(realpath --relative-to="$HOST_WORKSPACE" "$PWD")
 # Without a locale Python falls back to ASCII for standard input.
 export LANG=C.UTF-8 LC_ALL=C.UTF-8
+# A name in WSLENV that is unset on Windows arrives here as an empty variable,
+# which the app reads as a bad value (OMNIVOICE_PORT). Drop those.
+IFS=: read -ra shared <<< "${WSLENV-}"
+for name in "${shared[@]}"; do
+  name=${name%%/*}
+  case $name in CI | BASE | GH_TOKEN | GITHUB_*) continue ;; esac
+  [ -n "${!name-}" ] || unset "$name"
+done
 export RUNNER_OS=Linux RUNNER_ARCH=X64 RUNNER_TEMP=/tmp/runner CI=true
 export ANDROID_HOME="$HOME/android" ANDROID_SDK_ROOT="$HOME/android"
 export JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64
