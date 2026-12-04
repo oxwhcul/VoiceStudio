@@ -1,0 +1,72 @@
+# Throwaway: why do three CLI tests and the backend boot probe fail under WSL? Never merged.
+name: Diag probe
+on:
+  push:
+    branches: [ci/diag-probe]
+permissions:
+  contents: read
+jobs:
+  diag:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    env:
+      WSL_UTF8: '1'
+      WSLENV: GITHUB_WORKSPACE/p
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Start Ubuntu 22.04 under WSL
+        id: wsl
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          Set-Content "$env:USERPROFILE\.wslconfig" "[wsl2]`nmemory=8GB`nswap=8GB`nswapFile=D:\\wsl\\swap.vhdx`nlocalhostForwarding=false`n[experimental]`nautoMemoryReclaim=gradual"
+          New-Item -ItemType Directory -Force D:\wsl | Out-Null
+          wsl --install Ubuntu-22.04 --location D:\wsl\ubuntu --no-launch --web-download
+          wsl -d Ubuntu-22.04 -u root -e bash -c "set -o pipefail; tr -d '\r' < .github/scripts/wsl/setup.sh | bash"
+          # Restart so that /etc/wsl.conf applies.
+          wsl --shutdown
+          wsl -d Ubuntu-22.04 -u runner -e bash -c "set -o pipefail; tr -d '\r' < .github/scripts/wsl/toolchain.sh | bash"
+          New-Item -ItemType Directory -Force C:\wsl-shell | Out-Null
+          Set-Content C:\wsl-shell\wslbash.cmd '@wsl.exe -d Ubuntu-22.04 -u runner -e /usr/local/bin/gha-step "%~1"'
+          Add-Content $env:GITHUB_PATH C:\wsl-shell
+      - name: Install Python deps
+        shell: wslbash {0}
+        run: bash scripts/uv-sync-retry.sh --all-extras
+      - name: CLI tests
+        if: ${{ !cancelled() }}
+        shell: wslbash {0}
+        run: uv run --no-sync pytest tests/cli/test_units.py -q --tb=short -k "stdin or http_cannot" || true
+      - name: CLI error detail
+        if: ${{ !cancelled() }}
+        shell: wslbash {0}
+        run: |
+          cat > /tmp/diag.py <<'PY'
+          import io, os, sys, tempfile
+          sys.path.insert(0, 'cli')
+          os.environ['VOICESTUDIO_CONFIG'] = tempfile.mkdtemp() + '/config.json'
+          from voicestudio_cli.__main__ import main
+          for argv in (['connection', 'auth', 'set'], ['settings', 'hf-token', 'set']):
+              sys.stdin = io.StringIO('hf_' + 'c' * 40)
+              print(argv, 'exit', main([*argv, '--stdin', '--json', '--verbose']), flush=True)
+          PY
+          sed -i "s/message = 'Unexpected CLI error. Rerun with --verbose for diagnostic details.'/&\n        import traceback; traceback.print_exc()/" cli/voicestudio_cli/__main__.py
+          uv run --no-sync python /tmp/diag.py || true
+          git checkout -q cli
+          id; env | grep -E '^(VOICESTUDIO|OMNIVOICE|XDG|HOME|LANG)' || true
+      - name: Boot probe, timed
+        if: ${{ !cancelled() }}
+        shell: wslbash {0}
+        env:
+          HF_HUB_OFFLINE: '1'
+        run: |
+          for attempt in 1 2; do
+            data=$(mktemp -d)
+            start=$SECONDS
+            OMNIVOICE_MODEL=test OMNIVOICE_DISABLE_FILE_LOG=1 PYTHONFAULTHANDLER=1 \
+              timeout -s ABRT 400 uv run --no-sync python tests/probe/_boot_runner.py "$data" /tmp/capture.json > /tmp/boot.log 2>&1 && rc=0 || rc=$?
+            echo "attempt $attempt: exit $rc after $((SECONDS - start)) s"
+            tail -n 80 /tmp/boot.log
+          done
