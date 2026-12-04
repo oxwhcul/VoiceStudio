@@ -14,3 +14,6 @@ f6d634e19902c0fd0e64947e635359d5bc1f85de:electron/tests/fake-health-backend.test
 
 # The Crockford base32 alphabet that generates the report idempotency key, not a credential.
 4dab817e78d54b055967860581687eeb5bb77472:mobile/android/core/network/src/main/kotlin/com/voicestudio/mobile/network/ContentReports.kt:generic-api-key:38
+
+# Public Hugging Face commit that pins the MOSS tokenizer model, not a credential.
+7321590937e7b175dcbb6d9c46a88a936d24b728:backend/engines/moss_tts_nano_subprocess/main.py:generic-api-key:54
