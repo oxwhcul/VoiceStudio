@@ -15,7 +15,7 @@ tone_instructions: >-
 
 reviews:
   # "chill" keeps the bot from blocking merges — it comments, it does not gate.
-  # Hard gating lives in CI (security.yml) and the constitution's human bar.
+  # Hard gating lives in CI (ci.yml) and the constitution's human bar.
   profile: chill
   request_changes_workflow: false
   # Keep the walkthrough minimal: a short summary, no diagrams, no per-push
