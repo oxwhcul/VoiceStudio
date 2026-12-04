@@ -63,6 +63,8 @@ _REVIEWED_NON_SECRETS = {
     "4dab817e78d54b055967860581687eeb5bb77472:mobile/android/core/network/src/main/kotlin/"
     "com/voicestudio/mobile/network/ContentReports.kt:generic-api-key:38":
         "Crockford base32 alphabet used to build the report idempotency key",
+    "7321590937e7b175dcbb6d9c46a88a936d24b728:backend/engines/moss_tts_nano_subprocess/main.py:generic-api-key:54":
+        "public Hugging Face commit that pins the MOSS tokenizer model",
 }
 
 
