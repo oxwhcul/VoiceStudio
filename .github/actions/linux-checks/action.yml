@@ -68,8 +68,11 @@ runs:
         # time, so an unpinned spec lets a newer (or compromised) bandit release
         # change the findings silently, or execute in a job that holds
         # security-events: write. Bump the pin in a reviewed PR.
-        pipx run --spec 'bandit[sarif]==1.9.4' bandit -r backend/ -ll -ii -f sarif -o bandit.sarif
+        rc=0
+        pipx run --spec 'bandit[sarif]==1.9.4' bandit -r backend/ -ll -ii -f sarif -o bandit.sarif || rc=$?
+        # Findings exit non-zero; the upload step still needs the report.
         cp bandit.sarif "$HOST_WORKSPACE/"
+        exit "$rc"
       shell: wslbash {0}
     - name: Upload bandit SARIF
       if: ${{ always() && steps.sec_bandit.outcome != 'skipped' }}
