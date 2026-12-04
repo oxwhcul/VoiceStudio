@@ -1,4 +1,4 @@
-"""The no-GPU recipe job installs only pytest, PyYAML and NumPy.
+"""The no-GPU recipe steps installs only pytest, PyYAML and NumPy.
 
 Every test module it lists must therefore pass without the app's import graph;
 one that reaches `services.*` (FastAPI, Starlette, Torch) belongs to the main
@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-WORKFLOW = ROOT / ".github/workflows/windows-rocm-recipe.yml"
+WORKFLOW = ROOT / ".github/workflows/ci.yml"
 # Installed for the main suite but absent from the recipe job.
 HIDDEN = ("fastapi", "starlette", "pydantic", "torch", "torchaudio", "soundfile", "httpx", "uvicorn")
 

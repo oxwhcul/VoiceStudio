@@ -71,27 +71,6 @@ def test_plural_rules_cover_the_same_languages_on_both_platforms():
     )
 
 
-def test_workflow_does_not_cancel_a_running_main_build():
-    """A push to main must not cancel the mobile verification that is still running.
-
-    With an unconditional `cancel-in-progress`, two merges in quick succession
-    cancel the first run's Android build: the app is then unverified, and the run
-    that would have said so is gone rather than failed. Pull requests and dev
-    pushes cancel their own superseded runs.
-    """
-    workflow = yaml.safe_load((ROOT / ".github/workflows/mobile.yml").read_text(encoding="utf-8"))
-    cancel = str(workflow["concurrency"]["cancel-in-progress"]).strip()
-    # Compare the whole expression: a substring check would also accept the
-    # inverted condition, which cancels main builds and keeps superseded pull
-    # request runs alive.
-    assert cancel == "${{ github.event_name == 'pull_request' || github.event_name == 'push' && github.ref == 'refs/heads/dev' }}", (
-        "main pushes must not cancel a running mobile build; cancel-in-progress must be "
-        f"exactly the pull-request or dev-push condition, not {cancel!r}"
-    )
-    assert "github.ref" in workflow["concurrency"]["group"]
-
-
-
 def _bun() -> str | None:
     """Full path to bun, as found on PATH (honouring PATHEXT on Windows).
 

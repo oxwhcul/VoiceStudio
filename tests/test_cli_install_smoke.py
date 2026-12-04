@@ -16,7 +16,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "cli_install_smoke.py"
-WORKFLOW = ROOT / ".github" / "workflows" / "install-smoke.yml"
+WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
 
 
 def _workflow() -> dict:
@@ -26,9 +26,9 @@ def _workflow() -> dict:
 
 
 def _step() -> dict:
-    steps = _workflow()["jobs"]["install"]["steps"]
+    steps = _workflow()["jobs"]["linux"]["steps"]
     step = next((item for item in steps if "cli_install_smoke.py" in str(item.get("run", ""))), None)
-    assert step is not None, "no install-smoke step runs scripts/cli_install_smoke.py"
+    assert step is not None, "no CI step runs scripts/cli_install_smoke.py"
     return step
 
 
@@ -40,21 +40,22 @@ def _script():
     return module
 
 
-def test_the_install_smoke_runs_the_cli_smoke_on_the_posix_legs():
-    condition = str(_step().get("if", ""))
-    assert "Windows" in condition, "the step replaces a POSIX launcher, so it must exclude Windows"
-    # An inverted guard (`runner.os == 'Windows'`) would also mention Windows.
-    assert "!=" in condition and "==" not in condition.replace("!=", ""), (
-        f"the step must be skipped on Windows, not run there: {condition}"
-    )
+def test_the_install_smoke_runs_the_cli_smoke_on_the_posix_jobs():
+    # The step replaces a POSIX launcher, so it must not exist in the Windows job.
+    jobs = _workflow()["jobs"]
+    present = {name for name, job in jobs.items()
+               if any("cli_install_smoke.py" in str(step.get("run", "")) for step in job["steps"])}
+    assert present == {"linux", "macos"}
 
 
-def test_the_workflow_triggers_for_the_files_the_step_reads():
-    """Changing the script or the bundled CLI has to start the job that runs it."""
-    triggers = _workflow()["on"]
-    for entry in ("cli/**", "scripts/cli_install_smoke.py"):
-        assert entry in triggers["pull_request"]["paths"], f"{entry} does not trigger the smoke"
-        assert entry in triggers["push"]["paths"], f"{entry} does not trigger the smoke on main"
+def test_the_install_checks_are_selected_for_the_files_the_step_reads():
+    """Changing the script or the bundled CLI has to select the steps that run it."""
+    spec = importlib.util.spec_from_file_location("ci_areas", ROOT / ".github/scripts/ci_areas.py")
+    areas = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(areas)
+    for path in ("cli/main.py", "scripts/cli_install_smoke.py"):
+        for event in ("pull_request", "push"):
+            assert areas.select(event, [path])["install"], (event, path)
 
 
 def test_the_windows_branch_returns_with_a_skip(monkeypatch, capsys):

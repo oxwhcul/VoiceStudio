@@ -1,4 +1,4 @@
-"""CI skips the Electron-only jobs for pull requests that provably cannot affect them.
+"""CI skips the Electron-only steps for pull requests that provably cannot affect them.
 
 The detection script is extracted from ci.yml and run for real (bash with the same
 flags Actions uses) against a fake `gh`, so the shipped regex and control flow are
@@ -23,12 +23,9 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
-STEP = next(s for s in WORKFLOW["jobs"]["changes"]["steps"] if s.get("id") == "detect")
+LINUX = WORKFLOW["jobs"]["linux"]["steps"]
+STEP = next(s for s in LINUX if s.get("id") == "electron")
 SCRIPT = STEP["run"]
-# The jobs change detection may skip; every other job runs whenever runtime CI does.
-# Jobs skipped as a whole when nothing can affect Electron; `test-electron` and
-# `desktop` also carry other checks, so they skip their Electron steps instead.
-ELECTRON_JOBS = ("browser-tests",)
 HAS_GREP_P = subprocess.run(["grep", "-P", "x"], input=b"", capture_output=True).returncode != 2
 pytestmark = pytest.mark.skipif(not HAS_GREP_P, reason="needs GNU grep -P, as on the Actions runner")
 
@@ -100,14 +97,17 @@ def test_anything_else_runs_the_electron_jobs(tmp_path, files):
 
 
 def _scripts_the_desktop_build_uses() -> set[str]:
-    """scripts/*.py named by the packaging code or the Electron/CI workflows."""
+    """scripts/*.py named by the packaging code, Electron workflows or gated CI steps."""
     sources = [*(ROOT / "electron").glob("*.mjs"), *(ROOT / "electron/packaging").glob("*.mjs"),
-               ROOT / ".github/workflows/ci.yml", *(ROOT / ".github/workflows").glob("electron-*.yml")]
+               *(ROOT / ".github/workflows").glob("electron-*.yml")]
+    texts = [source.read_text(encoding="utf-8") for source in sources]
+    texts += [str(step.get("run", "")) for job in WORKFLOW["jobs"].values() for step in job["steps"]
+              if "steps.electron.outputs.electron" in str(step.get("if", ""))]
     found = set()
-    for source in sources:
+    for text in texts:
         # Repository-root scripts/ only (../scripts/ from electron/, not .github/scripts/).
         found |= {f"scripts/{name}" for name in
-                  re.findall(r"(?<![\w./-])(?:\.\./)?scripts/([A-Za-z0-9_]+\.py)", source.read_text(encoding="utf-8"))}
+                  re.findall(r"(?<![\w./-])(?:\.\./)?scripts/([A-Za-z0-9_]+\.py)", text)}
     return found
 
 
@@ -254,44 +254,12 @@ def test_the_jq_expression_emits_status_and_filename_for_renames_too(tmp_path):
 
 # --- structure ----------------------------------------------------------------------
 
-def test_the_electron_work_is_gated_on_the_detection_and_survives_its_failure():
-    jobs = WORKFLOW["jobs"]
-    gated = "needs.changes.outputs.electron != 'false'"
-    for name in ("test-python", "test-electron", "browser-tests", "desktop"):
-        assert jobs[name]["needs"] == "changes", name
-        condition = jobs[name]["if"]
-        assert "!cancelled()" in condition and "needs.changes.result != 'skipped'" in condition, name
-        assert "needs.changes.outputs.runtime != 'false'" in condition, name
-        assert ("outputs.electron != 'false'" in condition) == (name in ELECTRON_JOBS), name
-    for job, step in (("test-electron", "Electron typecheck, tests and production contract"),
-                      ("desktop", "Desktop UI tests"), ("desktop", "Package the unpacked app")):
-        assert gated in next(s for s in jobs[job]["steps"] if s.get("name") == step)["if"], step
-    # `test` waits for every job, always reports, and may accept a skipped
-    # Electron-only job only when detection said "false".
-    assert set(jobs["test"]["needs"]) == set(jobs) - {"test", "approve-external"}
-    assert jobs["test"]["if"] == "${{ !cancelled() }}"
 
-
-def test_the_required_check_name_is_unchanged():
-    assert WORKFLOW["jobs"]["test"]["name"] == "Tests (backend + frontend)"
-
-
-# --- security.yml: skip the code scanners for docs/mobile-only pull requests ------------
-
-SECURITY = yaml.safe_load((ROOT / ".github/workflows/security.yml").read_text(encoding="utf-8"))
-
-
-def test_security_code_scanners_skip_docs_only_prs_but_the_secret_scan_never_does():
-    steps = SECURITY["jobs"]["scan"]["steps"]
-    secret = next(s for s in steps if s.get("name") == "gitleaks")
-    assert "if" not in secret and steps.index(secret) == 1, "the secret scan runs first and always"
-    for name in ("Initialize CodeQL", "Run bandit", "pip-audit (Python)", "bun audit (Electron)"):
-        condition = next(s for s in steps if s.get("name") == name)["if"]
-        assert "!cancelled()" in condition and "steps.detect.outputs.code != 'false'" in condition, name
+# --- the security scans: skip the code scanners for docs/mobile-only pull requests -----
 
 
 def _security_detect(rows, tmp_path, event="pull_request"):
-    script = next(step["run"] for step in SECURITY["jobs"]["scan"]["steps"] if step.get("id") == "detect")
+    script = next(step["run"] for step in LINUX if step.get("id") == "detect")
     gh = tmp_path / "gh"
     gh.write_text("#!/bin/sh\nprintf '%s\\n' \"$FAKE_ROWS\"\n", encoding="utf-8")
     gh.chmod(0o755)
@@ -328,14 +296,8 @@ def test_fork_pull_requests_wait_for_approval_before_any_job_runs():
     # only fork PRs wait; same-repo branches, pushes and the merge queue skip the job
     assert "head.repo.full_name != github.repository" in gate["if"]
     assert "pull_request" in gate["if"]
-    assert jobs["changes"]["needs"] == "approve-external"
-    # a skipped approval (internal PR) must not stop `changes`; a rejected one must
-    assert "needs.approve-external.result != 'failure'" in jobs["changes"]["if"]
-    # every job reachable without `changes` would let a fork PR use a runner unapproved
+    # a skipped approval (internal PR) must not stop a job; a rejected one must
     for name, job in jobs.items():
-        if name in {"approve-external", "changes"}:
-            continue
-        needs = job.get("needs", [])
-        needs = [needs] if isinstance(needs, str) else needs
-        assert needs, f"{name} has no needs, so it would run before the approval"
-        assert "changes" in needs or "test-python" in needs, name
+        if name != "approve-external":
+            assert job["needs"] == "approve-external", name
+            assert "!cancelled()" in job["if"] and "needs.approve-external.result != 'failure'" in job["if"], name

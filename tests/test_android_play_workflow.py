@@ -12,7 +12,6 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github" / "workflows" / "android-play-internal.yml"
 GRADLE = ROOT / "mobile" / "android" / "app" / "build.gradle.kts"
-MOBILE = ROOT / ".github" / "workflows" / "mobile.yml"
 
 
 @pytest.mark.parametrize("feature", ["camera", "camera.any", "camera.autofocus", "microphone"])
@@ -119,6 +118,6 @@ def test_gradle_signs_release_only_with_the_upload_key_and_parses_beta_versions(
 
 
 def test_mobile_ci_configures_a_beta_version():
-    steps = load(MOBILE)["jobs"]["android"]["steps"]
+    steps = load(ROOT / ".github/workflows/ci.yml")["jobs"]["linux"]["steps"]
     step = next(step for step in steps if step.get("name") == "Beta version configures")
     assert "-beta.1" in step["run"] and ":app:printAppVersion" in step["run"]

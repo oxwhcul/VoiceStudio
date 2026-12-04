@@ -10,7 +10,7 @@ const dir = dirname(fileURLToPath(import.meta.url));
 const crawler = readFileSync(join(dir, 'ui-crawler.mjs'), 'utf8');
 const ci = readFileSync(join(dir, '../../.github/workflows/ci.yml'), 'utf8');
 
-const job = ci.match(/\n {2}browser-tests:\n([\s\S]*?)\n {2}[\w-]+:\n/)[1];
+const job = ci.match(/\n {2}linux:\n([\s\S]*?)\n {2}macos:\n/)[1];
 
 test('CI crawls every fault mode, split only by route shard', () => {
   // The crawler runs the modes concurrently itself. A mode x shard matrix queued twelve jobs per
@@ -25,7 +25,7 @@ test('CI crawls every fault mode, split only by route shard', () => {
 
 test('the job leaves room for a full crawl', () => {
   const minutes = Number(job.match(/timeout-minutes: (\d+)/)[1]);
-  assert.ok(minutes >= 90, `timeout-minutes ${minutes} is too short for every mode and route`);
+  assert.ok(minutes >= 120, `timeout-minutes ${minutes} is too short for every mode and route`);
 });
 
 test('crawler findings are fixed, not allowlisted', () => {

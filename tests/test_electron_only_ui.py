@@ -51,7 +51,7 @@ def test_home_keeps_creation_actions_with_open_source_heading():
 
 
 def test_install_smokes_build_the_pull_request_checkout_on_every_os():
-    workflow = (ROOT / ".github/workflows/install-smoke.yml").read_text(encoding="utf-8")
+    workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
     unix_step = workflow.split("- name: Build and install main (macOS/Linux)", 1)[1].split(
         "- name: Verify and uninstall Electron (macOS/Linux)", 1
     )[0]
