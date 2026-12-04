@@ -32,8 +32,8 @@ def test_backend_suite_stays_serial_until_its_order_dependence_is_fixed():
 
 
 def test_python_suite_installs_electron_dependencies_before_packaging_tests():
-    workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
-    steps = [s for s in workflow["jobs"]["windows"]["steps"] if s.get("name", "").endswith("(Linux)")]
+    action = yaml.safe_load((ROOT / ".github/actions/linux-checks/action.yml").read_text(encoding="utf-8"))
+    steps = action["runs"]["steps"]
     install = next(i for i, step in enumerate(steps)
                    if step.get("run", "").strip() == "bun install --frozen-lockfile")
     pytest = next(i for i, step in enumerate(steps)

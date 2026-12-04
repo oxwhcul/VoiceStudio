@@ -4,25 +4,25 @@ name: Linux checks
 description: The Linux checks, in Ubuntu 22.04 under WSL 2 on a Windows runner.
 inputs:
   runtime:
-    description: Value of steps.scope.outputs.runtime
+    description: Selects runtime
     required: false
   electron:
-    description: Value of steps.electron.outputs.electron
+    description: Selects electron
     required: false
   code:
-    description: Value of steps.detect.outputs.code
+    description: Selects code
     required: false
   mobile:
-    description: Value of steps.areas.outputs.mobile
+    description: Selects mobile
     required: false
   install:
-    description: Value of steps.areas.outputs.install
+    description: Selects install
     required: false
   cosyvoice:
-    description: Value of steps.areas.outputs.cosyvoice
+    description: Selects cosyvoice
     required: false
   rocm:
-    description: Value of steps.areas.outputs.rocm
+    description: Selects rocm
     required: false
   token:
     description: GitHub token for API reads

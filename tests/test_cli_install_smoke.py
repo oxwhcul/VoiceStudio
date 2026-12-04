@@ -16,17 +16,17 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "cli_install_smoke.py"
-WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
+WORKFLOW = ROOT / ".github" / "actions" / "linux-checks" / "action.yml"
 
 
 def _workflow() -> dict:
-    """The parsed workflow, with `on:` normalised (YAML 1.1 reads it as `True`)."""
+    """The parsed Linux-checks action."""
     data = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
-    return {**data, "on": data.get("on", data.get(True))}
+    return data
 
 
 def _step() -> dict:
-    steps = _workflow()["jobs"]["windows"]["steps"]
+    steps = _workflow()["runs"]["steps"]
     step = next((item for item in steps if "cli_install_smoke.py" in str(item.get("run", ""))), None)
     assert step is not None, "no CI step runs scripts/cli_install_smoke.py"
     return step

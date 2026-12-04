@@ -33,9 +33,12 @@ def _pipx_specs(workflows: Path = WORKFLOWS) -> list[tuple[str, str]]:
     prefix of one. GitHub reads `.yml` and `.yaml` alike.
     """
     found: list[tuple[str, str]] = []
-    for path in sorted([*workflows.glob("*.yml"), *workflows.glob("*.yaml")]):
+    actions = [*workflows.parent.glob("actions/*/action.yml")] if workflows == WORKFLOWS else []
+    for path in sorted([*workflows.glob("*.yml"), *workflows.glob("*.yaml"), *actions]):
         workflow = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-        for job in (workflow.get("jobs") or {}).values():
+        jobs = [*(workflow.get("jobs") or {}).values()]
+        jobs += [workflow["runs"]] if "runs" in workflow else []  # a composite action
+        for job in jobs:
             for step in (job or {}).get("steps") or []:
                 run = step.get("run")
                 if not isinstance(run, str):

@@ -21,7 +21,9 @@ AREAS: dict[str, dict[str, list[str]]] = {
             "scripts/export-mobile-contributors.ts",
             "electron/src/renderer/src/components/brand-icons.tsx",
             "electron/src/renderer/src/features/home/contributors/**",
-            ".github/workflows/ci.yml"
+            ".github/workflows/ci.yml",
+            ".github/actions/linux-checks/**",
+            ".github/scripts/wsl/**"
         ],
         "push": [
             "mobile/**",
@@ -33,7 +35,9 @@ AREAS: dict[str, dict[str, list[str]]] = {
             "electron/src/renderer/src/i18n/locales/**",
             "electron/src/shared/languages.json",
             "package.json",
-            ".github/workflows/ci.yml"
+            ".github/workflows/ci.yml",
+            ".github/actions/linux-checks/**",
+            ".github/scripts/wsl/**"
         ]
     },
     "install": {
@@ -85,7 +89,9 @@ AREAS: dict[str, dict[str, list[str]]] = {
             "electron/src/main/install-doctor.ts",
             "electron/src/main/uninstall-*.ts",
             ".github/scripts/apt-retry.sh",
-            ".github/workflows/ci.yml"
+            ".github/workflows/ci.yml",
+            ".github/actions/linux-checks/**",
+            ".github/scripts/wsl/**"
         ],
         "push": [
             "scripts/install.sh",
@@ -135,7 +141,9 @@ AREAS: dict[str, dict[str, list[str]]] = {
             "electron/src/main/install-doctor.ts",
             "electron/src/main/uninstall-*.ts",
             ".github/scripts/apt-retry.sh",
-            ".github/workflows/ci.yml"
+            ".github/workflows/ci.yml",
+            ".github/actions/linux-checks/**",
+            ".github/scripts/wsl/**"
         ]
     },
     "cosyvoice": {
@@ -143,19 +151,25 @@ AREAS: dict[str, dict[str, list[str]]] = {
             "backend/services/sidecar_install.py",
             "backend/engines/cosyvoice_subprocess/**",
             "scripts/smoke-cosyvoice-dependencies.py",
-            ".github/workflows/ci.yml"
+            ".github/workflows/ci.yml",
+            ".github/actions/linux-checks/**",
+            ".github/scripts/wsl/**"
         ]
     },
     "contracts": {
         "pull_request": [
             ".github/workflows/**",
             ".github/actions/**",
-            ".github/workflows/ci.yml"
+            ".github/workflows/ci.yml",
+            ".github/actions/linux-checks/**",
+            ".github/scripts/wsl/**"
         ],
         "push": [
             ".github/workflows/**",
             ".github/actions/**",
-            ".github/workflows/ci.yml"
+            ".github/workflows/ci.yml",
+            ".github/actions/linux-checks/**",
+            ".github/scripts/wsl/**"
         ]
     },
     "rocm": {
@@ -165,7 +179,9 @@ AREAS: dict[str, dict[str, list[str]]] = {
             "backend/core/device_caps.py",
             "tests/test_windows_rocm_*.py",
             "docs/install/windows-rocm.md",
-            ".github/workflows/ci.yml"
+            ".github/workflows/ci.yml",
+            ".github/actions/linux-checks/**",
+            ".github/scripts/wsl/**"
         ],
         "push": [
             "scripts/windows-rocm-recipe.json",
@@ -173,7 +189,9 @@ AREAS: dict[str, dict[str, list[str]]] = {
             "backend/core/device_caps.py",
             "tests/test_windows_rocm_*.py",
             "docs/install/windows-rocm.md",
-            ".github/workflows/ci.yml"
+            ".github/workflows/ci.yml",
+            ".github/actions/linux-checks/**",
+            ".github/scripts/wsl/**"
         ]
     }
 }

@@ -50,7 +50,8 @@ def _crawler_harness() -> set[str]:
     Roots: the crawl step's script and the Vite config its `smoke:server` serves, read from
     the workflow and electron/package.json so a renamed entry point cannot drop out.
     """
-    ci = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    ci = "".join(path.read_text(encoding="utf-8") for path in
+                 (ROOT / ".github/workflows/ci.yml", ROOT / ".github/actions/linux-checks/action.yml") if path.exists())
     script = re.search(r"^\s*node (electron/tests/ui-crawler\.mjs)(?: \|\| status=1)?\s*$", ci, re.M).group(1)
     smoke = json.loads((ROOT / "electron/package.json").read_text(encoding="utf-8"))["scripts"]["smoke:server"]
     config = "electron/" + re.search(r"--config (\S+)", smoke).group(1)

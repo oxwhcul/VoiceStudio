@@ -531,13 +531,12 @@ test-only PR. Docker Hub overview edits still publish through the small
   and bundle signature checks, the packaged startup smoke test (on Linux through
   the `voicestudio` entry, as the AppImage starts it) and
   `electron/tests/cli-bundle-smoke.mjs`.
-- **One Windows VM:** `ci.yml` runs the Windows checks natively and then the
-  Linux checks (including Android) in Ubuntu 22.04 under WSL 2. A step with
-  `shell: wslbash {0}` runs inside WSL, in a clone on the Linux file system;
-  add any variable it needs to the job's `WSLENV`. Setup is in
-  `.github/scripts/wsl/`. Every step is guarded with `!cancelled()`, so one
-  failure does not hide later results; rerunning repeats everything. macOS is
-  paused.
+- **One Windows VM:** `ci.yml` runs the Linux checks in Ubuntu 22.04 under WSL 2
+  (`.github/actions/linux-checks`) as a background step, beside CodeQL and the
+  Windows checks. A step there with `shell: wslbash {0}` runs inside WSL, in a
+  clone on the Linux file system; add any variable it needs to the job's
+  `WSLENV`. Every step is guarded with `!cancelled()`, so one failure does not
+  hide later results; rerunning repeats everything. macOS and Android are paused.
 - **What gets skipped:** documentation/test-only changes skip runtime checks
   (`.github/scripts/ci_scope.py`), the Electron steps are skipped for pull
   requests that cannot affect them, and install, CosyVoice, ROCm recipe, Android

@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-WORKFLOW = ROOT / ".github/workflows/ci.yml"
+WORKFLOW = ROOT / ".github/actions/linux-checks/action.yml"
 # Installed for the main suite but absent from the recipe job.
 HIDDEN = ("fastapi", "starlette", "pydantic", "torch", "torchaudio", "soundfile", "httpx", "uvicorn")
 
